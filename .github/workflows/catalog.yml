@@ -1,0 +1,54 @@
+# Builds every plugin for Linux and Windows and puts them, with index.json
+# (the catalog Mendy CAD reads), on the "catalog" release.
+name: Catalog
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            system: linux
+          - os: windows-latest
+            system: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release --locked
+      - name: Package
+        run: python scripts/package.py ${{ matrix.system }} target dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugins-${{ matrix.system }}
+          path: dist/
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: plugins-*
+          path: dist
+          merge-multiple: true
+      - name: Catalog
+        run: python scripts/index.py dist
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view catalog >/dev/null 2>&1 || gh release create catalog --title "Plugin catalog" --notes "The plugins Mendy CAD lists under Options ▸ Plugins ▸ Available. Made by the Catalog workflow: do not edit by hand." --latest=false
+          gh release upload catalog dist/*.zip dist/*.png dist/index.json --clobber

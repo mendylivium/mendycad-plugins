@@ -1,0 +1,343 @@
+{
+  "name": "Keychain Generator",
+  "version": "1.0.0",
+  "author": "Mendy CAD",
+  "icon": "icons/keychain-generator.png",
+  "about": "Name keychains to 3D print: raised letters on a base that follows them, joined in one piece, with a key ring and a border.",
+  "min_mendy": "0.8.8",
+  "run": [
+    "keychain-generator"
+  ],
+  "commands": [
+    {
+      "id": "keychain",
+      "title": "Keychain Generator",
+      "menu": "Tools",
+      "icon": "icons/keychain-generator.png",
+      "about": "Type a name, choose a font: the keychain is made as a new part, base and letters in their own colors.",
+      "inputs": [
+        {
+          "id": "text",
+          "label": "Text",
+          "kind": "text",
+          "multiline": true,
+          "default": "MENDY",
+          "icon": "text",
+          "about": "One line of the keychain on each line."
+        },
+        {
+          "id": "font",
+          "label": "Font",
+          "kind": "choice",
+          "style": "tiles",
+          "default": "Coiny",
+          "options": [
+            "Coiny",
+            "Chewy",
+            "Lilita One",
+            "Bungee",
+            "Pacifico",
+            "Rubik Mono One",
+            "Font file"
+          ],
+          "option_icons": {
+            "Coiny": "icons/font-coiny.png",
+            "Chewy": "icons/font-chewy.png",
+            "Lilita One": "icons/font-lilitaone.png",
+            "Bungee": "icons/font-bungee.png",
+            "Pacifico": "icons/font-pacifico.png",
+            "Rubik Mono One": "icons/font-rubikmonoone.png",
+            "Font file": "font"
+          }
+        },
+        {
+          "id": "font_file",
+          "label": "Font file",
+          "kind": "file",
+          "default": "",
+          "filters": [
+            "ttf",
+            "otf"
+          ],
+          "icon": "font",
+          "about": "A TrueType or OpenType font.",
+          "show": {
+            "font": [
+              "Font file"
+            ]
+          }
+        },
+        {
+          "id": "g_text",
+          "kind": "group",
+          "label": "Letters",
+          "icon": "text",
+          "about": "Size and spacing of the letters."
+        },
+        {
+          "id": "size",
+          "label": "Size",
+          "kind": "number",
+          "default": 16.2,
+          "min": 2,
+          "max": 200,
+          "unit": "mm",
+          "step": 0.1,
+          "about": "The font size: the height of its em.",
+          "icon": "size"
+        },
+        {
+          "id": "spacing",
+          "label": "Letter spacing",
+          "kind": "number",
+          "default": 3,
+          "min": -10,
+          "max": 30,
+          "unit": "mm",
+          "step": 0.1,
+          "about": "The gap between letters."
+        },
+        {
+          "id": "line_spacing",
+          "label": "Line spacing",
+          "kind": "number",
+          "default": 1.1,
+          "min": 0.3,
+          "max": 5,
+          "unit": "× size",
+          "step": 0.05,
+          "about": "From one line to the next."
+        },
+        {
+          "id": "align",
+          "label": "Align",
+          "kind": "choice",
+          "default": "Center",
+          "options": [
+            "Left",
+            "Center",
+            "Right"
+          ]
+        },
+        {
+          "id": "text_height",
+          "label": "Text height",
+          "kind": "number",
+          "default": 1.8,
+          "min": 0.1,
+          "max": 50,
+          "unit": "mm",
+          "step": 0.1,
+          "about": "How far the letters stand above the base.",
+          "icon": "extrude"
+        },
+        {
+          "id": "g_base",
+          "kind": "group",
+          "label": "Base",
+          "icon": "plate",
+          "about": "The plate under the letters."
+        },
+        {
+          "id": "base_height",
+          "label": "Base height",
+          "kind": "number",
+          "default": 2.5,
+          "min": 0.2,
+          "max": 50,
+          "unit": "mm",
+          "step": 0.1,
+          "icon": "extrude"
+        },
+        {
+          "id": "outline",
+          "label": "Outline offset",
+          "kind": "number",
+          "default": 3,
+          "min": 0.5,
+          "max": 30,
+          "unit": "mm",
+          "step": 0.1,
+          "about": "How far the base reaches past the letters.",
+          "icon": "offset"
+        },
+        {
+          "id": "join_width",
+          "label": "Min join width",
+          "kind": "number",
+          "default": 4,
+          "min": 0.4,
+          "max": 30,
+          "unit": "mm",
+          "step": 0.1,
+          "about": "The narrowest a join between loose parts may be."
+        },
+        {
+          "id": "join_blend",
+          "label": "Join blend",
+          "kind": "number",
+          "default": 6,
+          "min": 0,
+          "max": 50,
+          "unit": "mm",
+          "step": 0.1,
+          "about": "How generously gaps between parts are filled; 0 for bare joins."
+        },
+        {
+          "id": "smooth",
+          "label": "Smooth",
+          "kind": "number",
+          "default": 0,
+          "min": 0,
+          "max": 30,
+          "unit": "mm",
+          "step": 0.1,
+          "about": "Fills the notches between letters narrower than twice this; 0 to keep them."
+        },
+        {
+          "id": "g_ring",
+          "kind": "group",
+          "label": "Key ring",
+          "icon": "keyring",
+          "about": "The tab with the hole for the ring."
+        },
+        {
+          "id": "ring",
+          "label": "Key ring",
+          "kind": "bool",
+          "default": true
+        },
+        {
+          "id": "ring_hole",
+          "label": "Inside diameter",
+          "kind": "number",
+          "default": 4,
+          "min": 2,
+          "max": 10,
+          "unit": "mm",
+          "step": 0.1,
+          "about": "The hole.",
+          "icon": "hole",
+          "show": {
+            "ring": [
+              true
+            ]
+          }
+        },
+        {
+          "id": "ring_margin",
+          "label": "Margin",
+          "kind": "number",
+          "default": 4,
+          "min": 2,
+          "max": 10,
+          "unit": "mm",
+          "step": 0.1,
+          "about": "The material around the hole.",
+          "show": {
+            "ring": [
+              true
+            ]
+          }
+        },
+        {
+          "id": "ring_angle",
+          "label": "Rotate",
+          "kind": "number",
+          "default": 0,
+          "min": 0,
+          "max": 359,
+          "unit": "°",
+          "about": "Where the tab goes around the outline: 0 on the left.",
+          "icon": "rotate",
+          "show": {
+            "ring": [
+              true
+            ]
+          }
+        },
+        {
+          "id": "ring_length",
+          "label": "Length",
+          "kind": "number",
+          "default": 5,
+          "min": 0,
+          "max": 30,
+          "unit": "mm",
+          "step": 0.1,
+          "about": "How far the hole stands off the outline.",
+          "show": {
+            "ring": [
+              true
+            ]
+          }
+        },
+        {
+          "id": "g_border",
+          "kind": "group",
+          "label": "Border",
+          "icon": "border",
+          "about": "A raised rim around the edge, in the letters' color.",
+          "closed": true
+        },
+        {
+          "id": "border",
+          "label": "Border",
+          "kind": "bool",
+          "default": false
+        },
+        {
+          "id": "border_height",
+          "label": "Border height",
+          "kind": "number",
+          "default": 1,
+          "min": 0.1,
+          "max": 50,
+          "unit": "mm",
+          "step": 0.1,
+          "icon": "extrude",
+          "show": {
+            "border": [
+              true
+            ]
+          }
+        },
+        {
+          "id": "border_offset",
+          "label": "Border width",
+          "kind": "number",
+          "default": 2,
+          "min": 0.3,
+          "max": 30,
+          "unit": "mm",
+          "step": 0.1,
+          "icon": "offset",
+          "show": {
+            "border": [
+              true
+            ]
+          }
+        },
+        {
+          "id": "g_colors",
+          "kind": "group",
+          "label": "Colors",
+          "icon": "color",
+          "about": "Each its own body, so a 3D print can use two filaments."
+        },
+        {
+          "id": "plate_color",
+          "label": "Base",
+          "kind": "color",
+          "default": "#e53935"
+        },
+        {
+          "id": "text_color",
+          "label": "Text and border",
+          "kind": "color",
+          "default": "#ffffff"
+        }
+      ]
+    }
+  ]
+}
