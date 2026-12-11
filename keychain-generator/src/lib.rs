@@ -48,6 +48,8 @@ pub struct Keychain {
     pub border_offset: f64,
     pub plate_color: String,
     pub text_color: String,
+    /// Only to be looked at (Mendy's dialog): a coarser grid, made sooner.
+    pub preview: bool,
 }
 
 impl Default for Keychain {
@@ -76,6 +78,7 @@ impl Default for Keychain {
             border_offset: 2.0,
             plate_color: "#e53935".into(),
             text_color: "#ffffff".into(),
+            preview: false,
         }
     }
 }
@@ -146,7 +149,7 @@ impl Keychain {
     fn font_path(&self, plugin_dir: &Path) -> Result<PathBuf, String> {
         if self.font == "Font file" || FONTS.iter().all(|f| f.0 != self.font) {
             if self.font_file.trim().is_empty() {
-                return Err("Choose a font file (TTF or OTF).".into());
+                return Err(format!("The font {} was not found.", self.font));
             }
             return Ok(PathBuf::from(self.font_file.trim()));
         }
@@ -284,7 +287,9 @@ fn outline_entities(g: &Grid, m: &Mask) -> Vec<Value> {
         .map(|r| {
             let total = raster::perimeter(&r);
             let spacing = (total / 400.0).clamp(0.5, 2.0);
-            let pts: Vec<Pt> = raster::smooth_ring(&r, spacing, 2).into_iter().map(round).collect();
+            // Fewer points where it runs nearly straight (within 0.04 mm):
+            // Mendy builds a spline of fewer points much sooner.
+            let pts: Vec<Pt> = raster::thin_ring(&raster::smooth_ring(&r, spacing, 2), 0.04, 6).into_iter().map(round).collect();
             json!({ "type": "spline", "points": pts, "closed": true })
         })
         .collect()
@@ -327,7 +332,7 @@ pub fn generate(k: &Keychain, plugin_dir: &Path) -> Result<Part, String> {
     }
     let r_outer = (k.ring_margin + k.ring_hole) / 2.0;
     let pad = k.outline + if k.border { k.border_offset } else { 0.0 } + if k.ring { k.ring_length + 2.0 * r_outer } else { 0.0 } + 3.0;
-    let g = Grid::over(lo, hi, pad, 0.05, 3.0e6);
+    let g = if k.preview { Grid::over(lo, hi, pad, 0.1, 0.4e6) } else { Grid::over(lo, hi, pad, 0.05, 3.0e6) };
 
     // Each line on its own, then the lines together.
     let mut all = g.empty();
@@ -383,7 +388,7 @@ pub fn generate(k: &Keychain, plugin_dir: &Path) -> Result<Part, String> {
     let crossing = text::any_cross(&contours);
     let letters: Vec<Value> = if crossing {
         let all: Vec<Vec<Pt>> = contours.iter().map(|c| text::flatten(c, 10)).collect();
-        let tg = Grid::over(lo, hi, 1.0, 0.02, 4.0e6);
+        let tg = if k.preview { Grid::over(lo, hi, 1.0, 0.05, 0.5e6) } else { Grid::over(lo, hi, 1.0, 0.02, 4.0e6) };
         let mut m = tg.empty();
         tg.fill(&mut m, &all);
         tg.trace(&m)
@@ -437,10 +442,133 @@ fn fmt(v: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-/// The answer to Mendy: the part, or what was wrong.
+/// Each point of a sketch entity moved by `d`.
+fn shift(e: &mut Value, d: Pt) {
+    let mv = |p: &mut Value| {
+        if let (Some(x), Some(y)) = (p[0].as_f64(), p[1].as_f64()) {
+            *p = json!(round([x + d[0], y + d[1]]));
+        }
+    };
+    for k in ["from", "to", "center", "start", "end", "corner", "at"] {
+        if e[k].is_array() {
+            mv(&mut e[k]);
+        }
+    }
+    if let Some(ps) = e["points"].as_array_mut() {
+        ps.iter_mut().for_each(mv);
+    }
+}
+
+/// The box around the entities of a sketch.
+fn sketch_bounds(entities: &[Value]) -> Option<(Pt, Pt)> {
+    let mut b: Option<(Pt, Pt)> = None;
+    let mut add = |p: Pt, r: f64| {
+        let (lo, hi) = b.get_or_insert(([p[0] - r, p[1] - r], [p[0] + r, p[1] + r]));
+        *lo = [lo[0].min(p[0] - r), lo[1].min(p[1] - r)];
+        *hi = [hi[0].max(p[0] + r), hi[1].max(p[1] + r)];
+    };
+    let pt = |v: &Value| Some([v[0].as_f64()?, v[1].as_f64()?]);
+    for e in entities {
+        if let Some(c) = pt(&e["center"]) {
+            add(c, e["diameter"].as_f64().unwrap_or(0.0) / 2.0);
+        }
+        for p in e["points"].as_array().into_iter().flatten().filter_map(pt) {
+            add(p, 0.0);
+        }
+        for k in ["from", "to"] {
+            if let Some(p) = pt(&e[k]) {
+                add(p, 0.0);
+            }
+        }
+    }
+    b
+}
+
+/// Space between keychains laid out together, mm.
+pub const GAP: f64 = 5.0;
+
+/// Several keychains in one part, side by side in rows (two by two for
+/// four), each its own bodies in its own colors: printed in one go.
+pub fn generate_many(ks: &[Keychain], plugin_dir: &Path) -> Result<Part, String> {
+    if ks.len() == 1 {
+        return generate(&ks[0], plugin_dir);
+    }
+    let mut parts = vec![];
+    for (i, k) in ks.iter().enumerate() {
+        let p = generate(k, plugin_dir).map_err(|e| format!("Keychain {}: {e}", i + 1))?;
+        let base = p.steps.iter().find(|s| s["tool"] == "create_sketch").and_then(|s| s["args"]["entities"].as_array()).and_then(|e| sketch_bounds(e)).ok_or("A base came out empty.")?;
+        parts.push((p, base));
+    }
+    let cols = (ks.len() as f64).sqrt().ceil() as usize;
+    let rows = ks.len().div_ceil(cols);
+    let cw = parts.iter().map(|(_, (lo, hi))| hi[0] - lo[0]).fold(0.0, f64::max) + GAP;
+    let ch = parts.iter().map(|(_, (lo, hi))| hi[1] - lo[1]).fold(0.0, f64::max) + GAP;
+    let mut steps = vec![];
+    let mut colors: Vec<(String, &String)> = vec![];
+    let mut bodies = 0usize;
+    let mut notes = vec![];
+    for (i, ((p, (lo, hi)), k)) in parts.into_iter().zip(ks).enumerate() {
+        let (r, c) = (i / cols, i % cols);
+        // The middle of its cell, the first row on top.
+        let at = [(c as f64 - (cols - 1) as f64 / 2.0) * cw, ((rows - 1) as f64 / 2.0 - r as f64) * ch];
+        let d = [at[0] - (lo[0] + hi[0]) / 2.0, at[1] - (lo[1] + hi[1]) / 2.0];
+        let tag = |n: &str| format!("{n} {}", i + 1);
+        let mut first = true;
+        for mut st in p.steps {
+            let tool = st["tool"].as_str().unwrap_or_default().to_string();
+            let a = &mut st["args"];
+            match tool.as_str() {
+                "create_sketch" => {
+                    a["name"] = json!(tag(a["name"].as_str().unwrap_or("Sketch")));
+                    for e in a["entities"].as_array_mut().into_iter().flatten() {
+                        shift(e, d);
+                    }
+                }
+                "extrude" => {
+                    a["sketch"] = json!(tag(a["sketch"].as_str().unwrap_or_default()));
+                    a["name"] = json!(tag(a["name"].as_str().unwrap_or("Extrude")));
+                    if bodies > 0 {
+                        a["merge"] = json!(false);
+                    }
+                    // The base first, then the letters and the border: by
+                    // feature, as letters apart are bodies apart.
+                    colors.push((a["name"].as_str().unwrap_or_default().to_string(), if first { &k.plate_color } else { &k.text_color }));
+                    first = false;
+                    bodies += 1;
+                }
+                "show_feature" => a["name"] = json!(tag(a["name"].as_str().unwrap_or_default())),
+                // Colors are given at the end, a body at a time.
+                "set_appearance" => continue,
+                _ => {}
+            }
+            steps.push(st);
+        }
+        notes.push(p.name.trim_start_matches("Keychain ").to_string());
+    }
+    steps.push(step("set_appearance", json!({ "material": "PLA" })));
+    if let Some(c) = rgb(&ks[0].text_color) {
+        steps.push(step("set_appearance", json!({ "color": c })));
+    }
+    for (f, c) in colors {
+        if let Some(c) = rgb(c) {
+            steps.push(step("set_appearance", json!({ "color": c, "feature": f })));
+        }
+    }
+    let size = format!("{} × {} mm", fmt(cols as f64 * cw - GAP), fmt(rows as f64 * ch - GAP));
+    Ok(Part { name: format!("Keychains ({})", ks.len()), steps, notes: vec![size, notes.join(", ")] })
+}
+
+/// The answer to Mendy: the part, or what was wrong. With `"batch"` (a list
+/// of inputs), all of those keychains in one part.
 pub fn answer(request: &Value) -> Value {
     let dir = request["plugin_dir"].as_str().map(PathBuf::from).or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf))).unwrap_or_default();
-    match Keychain::from_inputs(&request["inputs"]).and_then(|k| generate(&k, &dir)) {
+    let preview = request["preview"].as_bool() == Some(true);
+    let one = |v: &Value| Keychain::from_inputs(v).map(|k| Keychain { preview, ..k });
+    let ks: Result<Vec<Keychain>, String> = match request["batch"].as_array().filter(|b| !b.is_empty()) {
+        Some(b) => b.iter().enumerate().map(|(i, v)| one(v).map_err(|e| format!("Keychain {}: {e}", i + 1))).collect(),
+        None => one(&request["inputs"]).map(|k| vec![k]),
+    };
+    match ks.and_then(|ks| generate_many(&ks, &dir)) {
         Ok(p) => json!({ "ok": true, "message": format!("{}. {}.", p.name, p.notes.join(", ")), "part": { "name": p.name, "steps": p.steps } }),
         Err(e) => json!({ "error": e }),
     }
@@ -456,6 +584,22 @@ mod tests {
 
     fn sketch<'a>(steps: &'a [Value], name: &str) -> &'a Vec<Value> {
         steps.iter().find(|s| s["tool"] == "create_sketch" && s["args"]["name"] == name).unwrap()["args"]["entities"].as_array().unwrap()
+    }
+
+    #[test]
+    fn four_in_two_rows() {
+        let a = answer(&json!({ "plugin_dir": here(), "batch": [{"text": "ANA"}, {"text": "BEN", "plate_color": "#1e88e5"}, {"text": "CY"}, {"text": "DAN"}] }));
+        assert_eq!(a["ok"], true, "{a}");
+        let steps = a["part"]["steps"].as_array().unwrap();
+        let bases: Vec<(Pt, Pt)> = (1..=4).map(|i| sketch_bounds(sketch(steps, &format!("Base Sketch {i}"))).unwrap()).collect();
+        // Two by two, none over another.
+        assert!(bases[0].1[0] < bases[1].0[0] && bases[0].0[1] > bases[2].1[1]);
+        assert!((bases[0].0[0] - bases[2].0[0]).abs() < 10.0);
+        let ex: Vec<&Value> = steps.iter().filter(|s| s["tool"] == "extrude").collect();
+        assert_eq!(ex.len(), 8);
+        assert!(ex[1..].iter().all(|e| e["args"]["merge"] == false));
+        let blue = steps.iter().find(|s| s["tool"] == "set_appearance" && s["args"]["feature"] == "Base 2").unwrap();
+        assert!((blue["args"]["color"][2].as_f64().unwrap() - 0.898).abs() < 0.01);
     }
 
     #[test]

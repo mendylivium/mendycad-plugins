@@ -423,6 +423,52 @@ pub fn smooth_ring(p: &[Pt], spacing: f64, passes: usize) -> Vec<Pt> {
     out
 }
 
+/// Fewer points of a closed outline, none further than `tol` from it, and
+/// never more than `gap` of the old points between two kept ones (so that a
+/// spline through them does not bulge on the long straight runs).
+pub fn thin_ring(p: &[Pt], tol: f64, gap: usize) -> Vec<Pt> {
+    let n = p.len();
+    if n < 8 || gap < 1 {
+        return p.to_vec();
+    }
+    let mut keep = vec![false; n];
+    // Douglas-Peucker on the ring opened at 0, closed again at its end.
+    let at = |i: usize| p[i % n];
+    let mut todo = vec![(0usize, n)];
+    keep[0] = true;
+    while let Some((a, b)) = todo.pop() {
+        if b - a < 2 {
+            continue;
+        }
+        let (pa, pb) = (at(a), at(b));
+        let (dx, dy) = (pb[0] - pa[0], pb[1] - pa[1]);
+        let l = (dx * dx + dy * dy).sqrt();
+        let mut best = (0.0, a);
+        for i in a + 1..b {
+            let q = at(i);
+            let d = if l > 0.0 { ((q[0] - pa[0]) * dy - (q[1] - pa[1]) * dx).abs() / l } else { dist(q, pa) };
+            if d > best.0 {
+                best = (d, i);
+            }
+        }
+        if best.0 > tol {
+            keep[best.1 % n] = true;
+            todo.push((a, best.1));
+            todo.push((best.1, b));
+        }
+    }
+    let mut out = vec![];
+    let mut since = 0;
+    for i in 0..n {
+        since += 1;
+        if keep[i] || since >= gap {
+            out.push(p[i]);
+            since = 0;
+        }
+    }
+    out
+}
+
 /// Fewer points, none further than `tol` from the outline (Douglas-Peucker, closed).
 pub fn simplify_ring(p: &[Pt], tol: f64) -> Vec<Pt> {
     if p.len() < 8 {

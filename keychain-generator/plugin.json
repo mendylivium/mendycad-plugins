@@ -1,10 +1,10 @@
 {
   "name": "Keychain Generator",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Mendy CAD",
   "icon": "icons/keychain-generator.png",
   "about": "Name keychains to 3D print: raised letters on a base that follows them, joined in one piece, with a key ring and a border.",
-  "min_mendy": "0.8.8",
+  "min_mendy": "0.9.1",
   "run": [
     "keychain-generator"
   ],
@@ -14,6 +14,8 @@
       "title": "Keychain Generator",
       "menu": "Tools",
       "icon": "icons/keychain-generator.png",
+      "preview": true,
+      "batch": "Keychains",
       "about": "Type a name, choose a font: the keychain is made as a new part, base and letters in their own colors.",
       "inputs": [
         {
@@ -28,44 +30,26 @@
         {
           "id": "font",
           "label": "Font",
-          "kind": "choice",
-          "style": "tiles",
+          "kind": "font",
           "default": "Coiny",
+          "icon": "font",
           "options": [
             "Coiny",
             "Chewy",
             "Lilita One",
             "Bungee",
             "Pacifico",
-            "Rubik Mono One",
-            "Font file"
+            "Rubik Mono One"
           ],
-          "option_icons": {
-            "Coiny": "icons/font-coiny.png",
-            "Chewy": "icons/font-chewy.png",
-            "Lilita One": "icons/font-lilitaone.png",
-            "Bungee": "icons/font-bungee.png",
-            "Pacifico": "icons/font-pacifico.png",
-            "Rubik Mono One": "icons/font-rubikmonoone.png",
-            "Font file": "font"
-          }
-        },
-        {
-          "id": "font_file",
-          "label": "Font file",
-          "kind": "file",
-          "default": "",
-          "filters": [
-            "ttf",
-            "otf"
-          ],
-          "icon": "font",
-          "about": "A TrueType or OpenType font.",
-          "show": {
-            "font": [
-              "Font file"
-            ]
-          }
+          "option_files": {
+            "Coiny": "fonts/Coiny-Regular.ttf",
+            "Chewy": "fonts/Chewy-Regular.ttf",
+            "Lilita One": "fonts/LilitaOne-Regular.ttf",
+            "Bungee": "fonts/Bungee-Regular.ttf",
+            "Pacifico": "fonts/Pacifico-Regular.ttf",
+            "Rubik Mono One": "fonts/RubikMonoOne-Regular.ttf"
+          },
+          "about": "The keychain's own fonts first, then the ones installed: type to find one."
         },
         {
           "id": "g_text",
