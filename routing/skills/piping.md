@@ -24,7 +24,10 @@ other size is an error with **size** "As the port": say which size to use, and t
 ## A route
 
 `plugin_routing_route` with `points`: the place of the first port, then of the last. Give the
-exact coordinates of the ports, so that the route is connected to them. That is all it needs:
+exact coordinates of the ports, so that the route is connected to them. A point on a face of a part
+that has ports takes the free port of it that gives the shortest way with the fewest elbows; the
+answer says which, and it stays that one. A port another route goes to is not free. That is all it
+needs:
 
 - **auto** (on) finds square ways out of each port, round the components between them where there
   is room; **solution** 2, 3, ... takes the next one. Points between the ports lead it elsewhere.

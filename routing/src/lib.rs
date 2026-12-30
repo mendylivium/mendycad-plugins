@@ -6,6 +6,7 @@
 pub mod parts;
 pub mod path;
 pub mod sizes;
+mod free;
 mod glue;
 
 use parts::{Kind, Part, Placed, Valve, round, side};
@@ -16,16 +17,24 @@ use sizes::{Pipe, SIZES, Standard};
 pub fn answer(request: &Value, ask: &mut dyn FnMut(Value) -> Value) -> Value {
     let i = &request["inputs"];
     let done = match request["command"].as_str().unwrap_or_default() {
-        "route" => route_in(i, &Around::of(request)).map(|r| {
+        "route" => route_of(request).map(|(r, ends)| {
             let mut e = edit(&r.pieces, r.told());
             e["edit"]["data"] = r.data.clone();
+            e["edit"]["data"]["ends"] = ends;
             // Where the points of valves and tees are now.
             for k in ["valves", "tees"] {
                 e["edit"]["inputs"][k] = r.data[k].as_array().into_iter().flatten().map(|m| m["now"].clone()).collect();
             }
             e
         }),
-        "fitting" => fitting(i).map(|(p, told)| edit(&p, told)),
+        "fitting" => {
+            let t = free::take(request, i, request["feature"]["id"].as_u64(), &request["data"], "at", &Around::default());
+            fitting(&t.inputs).map(|(p, told)| {
+                let mut e = edit(&p, t.notes.iter().fold(told, |a, n| format!("{a}. {n}")));
+                e["edit"]["data"] = json!({"ends": t.kept});
+                e
+            })
+        }
         "equipment" => equipment(request),
         "check" => check(request, ask),
         "cutlist" => cut_list(request),
@@ -33,6 +42,15 @@ pub fn answer(request: &Value, ask: &mut dyn FnMut(Value) -> Value) -> Value {
         c => Err(format!("There is no command {c}.")),
     };
     done.unwrap_or_else(|e| json!({ "error": e }))
+}
+
+/// The route that is asked for, and what is kept of the ports it took.
+fn route_of(request: &Value) -> Result<(Route, Value), String> {
+    let around = Around::of(request);
+    let t = free::take(request, &request["inputs"], request["feature"]["id"].as_u64(), &request["data"], "points", &around);
+    let mut r = route_in(&t.inputs, &around)?;
+    r.notes.extend(t.notes);
+    Ok((r, t.kept))
 }
 
 fn edit(pieces: &[Placed], told: String) -> Value {
@@ -229,6 +247,16 @@ pub struct Route {
 impl Route {
     pub fn length(&self) -> f64 {
         self.pieces.iter().filter_map(|p| p.cut).map(|c| c.0).sum()
+    }
+
+    fn warnings(&self) -> usize {
+        self.notes.iter().filter(|n| n.starts_with("Warning")).count()
+    }
+
+    /// How far it goes, an elbow counted as a piece of the way.
+    fn effort(&self) -> f64 {
+        let path: Vec<V> = self.data["path"].as_array().into_iter().flatten().filter_map(vector).collect();
+        path.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>() + path.len().saturating_sub(2) as f64 * (6.0 * self.pipe.od()) + self.pieces.iter().filter(|p| p.part.name.contains("educ")).count() as f64 * 3.0 * self.pipe.od()
     }
 
     fn told(&self) -> String {
@@ -791,8 +819,8 @@ fn made(request: &Value) -> Vec<Made> {
     for f in request["features"].as_array().into_iter().flatten().filter(|f| f["suppressed"] != true) {
         let name = f["name"].as_str().unwrap_or_default().to_string();
         let (pieces, error) = match f["command"].as_str() {
-            Some("route") => route_in(&f["inputs"], &Around { kept: f["data"].clone(), as_made: true, ..Default::default() }).map_or_else(|e| (vec![], Some(e)), |r| (r.pieces, None)),
-            Some("fitting") => fitting(&f["inputs"]).map_or_else(|e| (vec![], Some(e)), |r| (r.0, None)),
+            Some("route") => route_in(&free::take(request, &f["inputs"], f["id"].as_u64(), &f["data"], "points", &Around::default()).inputs, &Around { kept: f["data"].clone(), as_made: true, ..Default::default() }).map_or_else(|e| (vec![], Some(e)), |r| (r.pieces, None)),
+            Some("fitting") => fitting(&free::take(request, &f["inputs"], f["id"].as_u64(), &f["data"], "at", &Around::default()).inputs).map_or_else(|e| (vec![], Some(e)), |r| (r.0, None)),
             _ => continue,
         };
         let pipes = pieces.iter().filter_map(|p| Some((p.part.name.split(" L").next()?.to_string(), p.cut?.0, p.cut?.1))).collect();

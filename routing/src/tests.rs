@@ -368,3 +368,66 @@ fn a_range_is_checked() {
     assert!(crate::sizes::range(&good.replace("[34, 72, 75.5]", "[34, 30, 75.5]")).err().unwrap().contains("d63"));
     assert!(crate::sizes::range(&good.replacen("\"outside\": 16", "\"outside\": \"16\"", 1)).err().unwrap().contains("outside of d16"));
 }
+
+// ---- a click on a part ----
+
+/// A pump with two ports at x = 0 and a tank with three at x = 3000.
+fn room(features: Value) -> Value {
+    let port = |name: &str, at: V, out: V| json!({"name": name, "point": at, "direction": out, "size": "DN50", "kind": "flange", "depth": 0});
+    json!({"command": "route", "features": features, "model": {"components": [
+        {"id": 1, "name": "Pump<1>", "boxes": [[[-200, 0, -100], [100, 300, 100]]], "ports": [port("discharge", [0.0, 300.0, 0.0], UP), port("suction", [100.0, 150.0, 0.0], [1.0, 0.0, 0.0])]},
+        {"id": 2, "name": "Tank<1>", "boxes": [[[3000, 0, -400], [3800, 1500, 400]]], "ports": [port("top", [3400.0, 1500.0, 0.0], UP), port("low", [3000.0, 150.0, 0.0], [-1.0, 0.0, 0.0]), port("back", [3800.0, 150.0, 0.0], [1.0, 0.0, 0.0])]}]}})
+}
+
+fn on(id: u64, at: V, kind: &str) -> Value {
+    json!({"kind": kind, "point": at, "direction": UP, "on": {"id": id, "point": at}})
+}
+
+#[test]
+fn a_click_on_a_part_takes_its_best_port() {
+    let mut no = |_: Value| Value::Null;
+    let mut r = room(json!([]));
+    // The middle of the pump's back and of the tank's lid: neither is near
+    // the two ports that face each other.
+    r["inputs"] = json!({"points": [on(1, [-200.0, 280.0, 0.0], "face"), on(2, [3400.0, 1500.0, 100.0], "face")], "auto": true, "solution": 1, "least": 50});
+    let a = answer(&r, &mut no);
+    let said = a["message"].as_str().unwrap_or_else(|| panic!("{a}")).to_string();
+    assert!(said.contains("0 elbows") && said.contains("port suction of Pump<1>") && said.contains("port low of Tank<1>"), "{said}");
+    let data = a["edit"]["data"].clone();
+    // Made again, it stays there, also when another would be shorter now.
+    let mut again = r.clone();
+    again["feature"] = json!({"id": 9});
+    again["data"] = data.clone();
+    again["model"]["components"][1]["ports"][1]["point"] = json!([3000, 150, 2500]);
+    let b = answer(&again, &mut no);
+    assert_eq!(b["edit"]["data"]["ends"], data["ends"], "{b}");
+    assert!(!b["message"].as_str().unwrap().contains("The end is on"));
+    // The next route does not take the ports this one has.
+    let first = json!([{"id": 9, "name": "Route1", "command": "route", "inputs": r["inputs"], "data": data}]);
+    let mut second = room(first);
+    second["inputs"] = r["inputs"].clone();
+    let c = answer(&second, &mut no);
+    let said = c["message"].as_str().unwrap_or_else(|| panic!("{c}"));
+    assert!(said.contains("port discharge of Pump<1>") && !said.contains("port low"), "{said}");
+    // The list has the route as it is.
+    second["command"] = json!("list");
+    let list = answer(&second, &mut no).to_string();
+    assert!(list.contains("Weld neck flange") && list.contains("Total"), "{list}");
+    // The rim of a nozzle, a port and a point in the open stay what they are.
+    for p in [on(1, [0.0, 0.0, 0.0], "center"), port([0.0, 300.0, 0.0], UP, "DN50", "flange"), free([0.0, 900.0, 0.0])] {
+        let i = json!({"points": [p, free([900.0, 900.0, 0.0])]});
+        let t = crate::free::take(&r, &i, None, &Value::Null, "points", &Around::default());
+        assert!(t.inputs == i && t.kept.is_null() && t.notes.is_empty());
+    }
+    // A fitting goes to the nearest free one.
+    let mut f = room(json!([]));
+    f["command"] = json!("fitting");
+    f["inputs"] = json!({"at": [on(2, [3500.0, 1500.0, 0.0], "face")], "type": "Gate valve"});
+    let d = answer(&f, &mut no);
+    assert!(d["message"].as_str().unwrap_or_else(|| panic!("{d}")).contains("port top of Tank<1>"), "{d}");
+    // Both ends on one part: two ports of it.
+    let mut b = room(json!([]));
+    b["inputs"] = json!({"points": [on(2, [3400.0, 1500.0, 100.0], "face"), on(2, [3000.0, 700.0, 100.0], "face")], "auto": true});
+    let e = answer(&b, &mut no);
+    assert!(e["edit"]["data"]["ends"][0]["port"] != e["edit"]["data"]["ends"][1]["port"], "{e}");
+}
