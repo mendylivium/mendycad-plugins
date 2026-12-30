@@ -68,22 +68,47 @@ pub fn corners(path: &[V]) -> Option<Vec<V>> {
     (out.len() > 1).then_some(out)
 }
 
+/// How much of a leg an elbow takes: that of a radius, or a fitting whose
+/// length to the stop is told for 90° and for 45°.
+#[derive(Clone, Copy, Debug)]
+pub struct Bend {
+    /// At 90°.
+    pub square: f64,
+    pub half: Option<f64>,
+}
+
+impl From<f64> for Bend {
+    fn from(radius: f64) -> Bend {
+        Bend { square: radius, half: None }
+    }
+}
+
+impl Bend {
+    fn takes(&self, angle: f64) -> f64 {
+        match self.half {
+            Some(h) if (angle.to_degrees() - 45.0).abs() < 0.1 => h,
+            _ => self.square * (angle / 2.0).tan(),
+        }
+    }
+}
+
 /// How much of its legs the elbow at each point takes.
-pub fn cuts(path: &[V], radius: f64) -> Vec<f64> {
+pub fn cuts(path: &[V], bend: impl Into<Bend>) -> Vec<f64> {
+    let bend = bend.into();
     (0..path.len())
         .map(|i| {
             if i == 0 || i + 1 == path.len() {
                 return 0.0;
             }
             let (Some(u), Some(v)) = (unit(sub(path[i], path[i - 1])), unit(sub(path[i + 1], path[i]))) else { return 0.0 };
-            radius * (dot(u, v).clamp(-1.0, 1.0).acos() / 2.0).tan()
+            bend.takes(dot(u, v).clamp(-1.0, 1.0).acos())
         })
         .collect()
 }
 
 /// The first leg too short for its elbows, and what they need.
-pub fn short(path: &[V], radius: f64, ends: [f64; 2]) -> Option<usize> {
-    let cut = cuts(path, radius);
+pub fn short(path: &[V], bend: impl Into<Bend>, ends: [f64; 2]) -> Option<usize> {
+    let cut = cuts(path, bend);
     (0..path.len() - 1).find(|&i| {
         let first = if i == 0 { ends[0] } else { 0.0 };
         let last = if i + 2 == path.len() { ends[1] } else { 0.0 };
@@ -120,7 +145,9 @@ pub struct Ask {
     /// The way out of the port at the start and at the end, if it is one.
     pub out: [Option<V>; 2],
     pub od: f64,
-    pub radius: f64,
+    pub bend: Bend,
+    /// Its fittings are sockets: there is always a pipe between two.
+    pub glued: bool,
     /// What a flange takes at each end.
     pub ends: [f64; 2],
     /// At least this much straight out of a port.
@@ -206,18 +233,18 @@ impl Ask {
     /// Straight pieces shorter than they may be. (None at all is well: two
     /// fittings welded to each other.)
     fn too_short(&self, path: &[V]) -> usize {
-        let (Some(least), cut) = (self.least, cuts(path, self.radius)) else { return 0 };
+        let (Some(least), cut) = (self.least, cuts(path, self.bend)) else { return 0 };
         let rest = |i: usize| {
             let ends = if i == 0 { self.ends[0] } else { 0.0 } + if i + 2 == path.len() { self.ends[1] } else { 0.0 };
             dist(path[i], path[i + 1]) - cut[i] - cut[i + 1] - ends
         };
-        (0..path.len() - 1).filter(|i| (0.05..least - 0.05).contains(&rest(*i))).count()
+        (0..path.len() - 1).filter(|i| (if self.glued { f64::MIN } else { 0.05 }..least - 0.05).contains(&rest(*i))).count()
     }
 
     /// How bad a way is: what it runs into first, then its length and elbows.
     pub fn cost(&self, p: &[V]) -> (usize, f64) {
         let (into, own) = self.hits(p);
-        let elbow = 4.0 * self.radius + self.od;
+        let elbow = 4.0 * self.bend.square + self.od;
         let l: f64 = p.windows(2).map(|w| dist(w[0], w[1])).sum();
         let more = (p.len().saturating_sub(2) + 2 * self.too_short(p)) as f64 * elbow;
         (2 * into.len() + self.under(p) as usize, l + more + 5.0 * own)
@@ -235,7 +262,7 @@ pub fn ways(a: &Ask) -> Vec<Vec<V>> {
     if n < 2 {
         return vec![];
     }
-    let reach = |i: usize| a.stub.max(a.ends[i] + a.radius + a.least.unwrap_or(0.25 * a.od));
+    let reach = |i: usize| a.stub.max(a.ends[i] + a.bend.square + a.least.unwrap_or(0.25 * a.od));
     // Square to the port it starts from, if that is turned.
     let axes = match a.out[0].or(a.out[1]).filter(|d| d.iter().all(|x| x.abs() < 0.9999)) {
         Some(u) => {
@@ -254,7 +281,7 @@ pub fn ways(a: &Ask) -> Vec<Vec<V>> {
         tail.push(nodes[n - 1]);
         nodes[n - 1] = add(nodes[n - 1], d, reach(1));
     }
-    let round = 2.0 * a.radius + a.od.max(a.least.unwrap_or(0.0));
+    let round = 2.0 * a.bend.square + a.od.max(a.least.unwrap_or(0.0));
     let square = |from: V, to: V| -> Vec<Vec<V>> {
         let by = sub(to, from);
         let parts: Vec<V> = axes.iter().map(|x| add([0.0; 3], *x, dot(by, *x))).filter(|p| len(*p) > 1e-6).collect();
@@ -280,7 +307,7 @@ pub fn ways(a: &Ask) -> Vec<Vec<V>> {
         let p = corners(p)?;
         // (The last leg goes on yet.)
         let upto = if whole { p.len() } else { p.len().max(3) - 1 };
-        let ok = short(&p[..upto], a.radius, [a.ends[0], if whole { a.ends[1] } else { 0.0 }]).is_none() && !crosses(&p, a.od);
+        let ok = short(&p[..upto], a.bend, [a.ends[0], if whole { a.ends[1] } else { 0.0 }]).is_none() && !crosses(&p, a.od);
         ok.then_some(p)
     };
     let mut found: Vec<Vec<V>> = vec![[head.clone(), vec![nodes[0]]].concat()];
@@ -353,7 +380,7 @@ mod tests {
     use super::*;
 
     fn ask(a: V, da: V, b: V, db: V) -> Ask {
-        Ask { points: vec![a, b], out: [Some(da), Some(db)], od: 60.3, radius: 76.0, ends: [45.0, 45.0], stub: 0.0, least: None, boxes: vec![] }
+        Ask { points: vec![a, b], out: [Some(da), Some(db)], od: 60.3, bend: 76.0.into(), glued: false, ends: [45.0, 45.0], stub: 0.0, least: None, boxes: vec![] }
     }
 
     #[test]

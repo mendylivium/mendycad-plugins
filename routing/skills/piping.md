@@ -1,6 +1,6 @@
 ---
 name: piping
-description: How to run pipes between equipment in an assembly with the Routing plugin - ports, routes, valves, tees, fittings and the cut list. Read it before making or changing piping.
+description: How to run steel or glued PVC pipes between equipment in an assembly with the Routing plugin - ports, routes, valves, tees, fittings and the cut list. Read it before making or changing piping.
 ---
 
 # Piping with Routing
@@ -10,8 +10,10 @@ Work in an assembly. Lengths are mm, up is +Y.
 ## Ports
 
 A route starts and ends at **ports**: a place, a direction out of the part, a size and a kind.
-`get_state` lists the ports of each component. Kinds: `flange` (a flange is bolted to it) and
-`pipe` (a pipe is welded to it). Sizes: `DN15` to `DN200`, or `NPS 1/2` to `NPS 8`. A port of any
+`get_state` lists the ports of each component. Kinds: `flange` (a flange is bolted to it), `pipe`
+(a pipe is welded or glued to it) and `socket` (a plastic pipe goes into it: the place of the port is
+where the pipe stops inside). Sizes: `DN15` to `DN200`, or `NPS 1/2` to `NPS 8`; for plastic pipe its
+outside diameter, `d16` to `d160`. A port of any
 other size is an error with **size** "As the port": say which size to use, and tell the user.
 
 - Equipment without ports: open its part and give it some with `set_ports`, for example
@@ -44,9 +46,25 @@ A route follows the components its points are on. Do not move its pipes: change 
 Read the message it answers with. A line with `Warning:` is something that cannot be bought or
 built as it is: change it, or tell the user.
 
+## Glued PVC-U
+
+**standard** "PVC-U, PN16" or "PVC-U, PN10" makes the line of plastic pipe with glued fittings.
+
+- **glued_size** is the outside diameter; "As the port" takes d63 for a DN50 flange, and so on.
+- The cut lengths go from stop to stop inside the sockets: they are what is sawn.
+- **glued_start**, **glued_end**: "As the port" puts a flange adapter, a collar with a loose flange, on
+  a flanged port.
+- Elbows, 45° or 90° only: another angle is an error. Lead the pipe with a point more.
+- Between two fittings there is always a pipe, as long as the two sockets are deep. If it does not fit,
+  the answer says so: move the points apart or take another **solution**.
+- **valves** are union ball valves. **stock** joins the pieces with couplings.
+- The fittings are measured differently by each maker. `ranges/pvc-u.json` in the folder of the plugin
+  holds the values used; it can be changed to those of the maker the user buys from. Say so when
+  exact cut lengths matter.
+
 ## Fittings
 
-`library_items` puts flanges, valves, tees, reducers, elbows and caps on a port, with the flanges
+`library_items` puts flanges, valves, tees, reducers, elbows, couplings and caps on a port, with the flanges
 they need. Then start the next route or fitting at the new open port.
 
 ## After it

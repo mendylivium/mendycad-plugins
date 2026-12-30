@@ -1,9 +1,9 @@
 {
   "name": "Routing",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Mendy CAD",
   "icon": "icons/pipe.png",
-  "about": "Pipes with elbows, flanges, valves, tees and reducers between the ports of an assembly. A route is a feature that follows the equipment it is connected to. ISO and ASME sizes, a library of parts to drag onto ports, a cut list.",
+  "about": "Pipes with elbows, flanges, valves, tees and reducers between the ports of an assembly. A route is a feature that follows the equipment it is connected to. Steel in ISO and ASME sizes, and glued PVC-U; with a library of parts to drag onto ports and a cut list.",
   "mendy": "0.21.1",
   "min_mendy": "0.21.1",
   "run": [
@@ -72,7 +72,7 @@
           "max": 100000,
           "step": 10,
           "unit": "mm",
-          "about": "Between two fittings there is a pipe of at least this length, or none: they are welded to each other. 0: of any length."
+          "about": "Between two fittings there is a pipe of at least this length, or none: they are welded to each other. 0: of any length. Glued pipes are never shorter than the two sockets they go into."
         },
         {
           "id": "g_pipe",
@@ -87,9 +87,11 @@
           "options": [
             "ISO, PN16",
             "ASME Sch 40",
-            "ASME Sch 80"
+            "ASME Sch 80",
+            "PVC-U, PN16",
+            "PVC-U, PN10"
           ],
-          "about": "Outside diameters and walls of the pipes, and the flanges that go with them: EN 10220 with PN16, or ASME B36.10 with Class 150."
+          "about": "Outside diameters and walls of the pipes, and the fittings that go with them: EN 10220 with PN16, ASME B36.10 with Class 150, or glued PVC-U in metric sizes (EN ISO 1452)."
         },
         {
           "id": "size",
@@ -109,7 +111,42 @@
             "DN150 (6 in)",
             "DN200 (8 in)"
           ],
+          "show": {
+            "standard": [
+              "ISO, PN16",
+              "ASME Sch 40",
+              "ASME Sch 80"
+            ]
+          },
           "about": "As the port: the size of the port at the start, or at the end; DN50 if neither has one. A port of a size that is not on this list is told."
+        },
+        {
+          "id": "glued_size",
+          "label": "Size",
+          "kind": "choice",
+          "options": [
+            "As the port",
+            "d16",
+            "d20",
+            "d25",
+            "d32",
+            "d40",
+            "d50",
+            "d63",
+            "d75",
+            "d90",
+            "d110",
+            "d125",
+            "d140",
+            "d160"
+          ],
+          "show": {
+            "standard": [
+              "PVC-U, PN16",
+              "PVC-U, PN10"
+            ]
+          },
+          "about": "The outside diameter. As the port: the size of the port at the start, or at the end, and the pipe that goes with a flange (d63 for DN50)."
         },
         {
           "id": "reducers",
@@ -132,7 +169,14 @@
             "Long (1.5 D)",
             "Short (1 D)",
             "Custom"
-          ]
+          ],
+          "show": {
+            "standard": [
+              "ISO, PN16",
+              "ASME Sch 40",
+              "ASME Sch 80"
+            ]
+          }
         },
         {
           "id": "radius",
@@ -144,6 +188,11 @@
           "show": {
             "bend": [
               "Custom"
+            ],
+            "standard": [
+              "ISO, PN16",
+              "ASME Sch 40",
+              "ASME Sch 80"
             ]
           }
         },
@@ -163,6 +212,13 @@
             "Weld neck",
             "Slip-on"
           ],
+          "show": {
+            "standard": [
+              "ISO, PN16",
+              "ASME Sch 40",
+              "ASME Sch 80"
+            ]
+          },
           "about": "As the port: a weld neck flange on a flanged port, none on the end of a pipe."
         },
         {
@@ -174,7 +230,47 @@
             "None",
             "Weld neck",
             "Slip-on"
-          ]
+          ],
+          "show": {
+            "standard": [
+              "ISO, PN16",
+              "ASME Sch 40",
+              "ASME Sch 80"
+            ]
+          }
+        },
+        {
+          "id": "glued_start",
+          "label": "At the start",
+          "kind": "choice",
+          "options": [
+            "As the port",
+            "None",
+            "Flange adapter"
+          ],
+          "show": {
+            "standard": [
+              "PVC-U, PN16",
+              "PVC-U, PN10"
+            ]
+          },
+          "about": "As the port: a flange adapter, which is a collar and a loose flange, on a flanged port; none on a pipe or a socket."
+        },
+        {
+          "id": "glued_end",
+          "label": "At the end",
+          "kind": "choice",
+          "options": [
+            "As the port",
+            "None",
+            "Flange adapter"
+          ],
+          "show": {
+            "standard": [
+              "PVC-U, PN16",
+              "PVC-U, PN10"
+            ]
+          }
         },
         {
           "id": "bolts",
@@ -205,7 +301,14 @@
             "Gate valve",
             "Ball valve",
             "Check valve"
-          ]
+          ],
+          "show": {
+            "standard": [
+              "ISO, PN16",
+              "ASME Sch 40",
+              "ASME Sch 80"
+            ]
+          }
         },
         {
           "id": "valve_turn",
@@ -248,7 +351,7 @@
           "max": 100000,
           "step": 500,
           "unit": "mm",
-          "about": "Longer pipes are made of several. 0: each in one piece. Pipes are often sold in 6000 mm."
+          "about": "Longer pipes are made of several, plastic ones with couplings between them. 0: each in one piece. Pipes are often sold in 6000 mm."
         },
         {
           "id": "gap",
@@ -258,6 +361,13 @@
           "max": 20,
           "step": 0.5,
           "unit": "mm",
+          "show": {
+            "standard": [
+              "ISO, PN16",
+              "ASME Sch 40",
+              "ASME Sch 80"
+            ]
+          },
           "about": "Left open at each weld for the root: the pipes are cut that much shorter."
         }
       ]
@@ -267,7 +377,7 @@
       "title": "Fitting",
       "icon": "icons/flange.png",
       "feature": "Fitting",
-      "about": "A flange, valve, tee, reducer, elbow or cap on a port or at the end of a pipe.",
+      "about": "A flange, valve, tee, reducer, elbow, coupling or cap on a port or at the end of a pipe.",
       "edits": "assembly",
       "ribbon": "Piping",
       "inputs": [
@@ -309,6 +419,45 @@
             "Elbow 90°": "icons/elbow.png",
             "Elbow 45°": "icons/elbow.png",
             "Cap": "icons/cap.png"
+          },
+          "show": {
+            "standard": [
+              "ISO, PN16",
+              "ASME Sch 40",
+              "ASME Sch 80"
+            ]
+          }
+        },
+        {
+          "id": "glued_type",
+          "label": "Type",
+          "kind": "choice",
+          "style": "tiles",
+          "options": [
+            "Elbow 90°",
+            "Elbow 45°",
+            "Tee",
+            "Ball valve",
+            "Reducer",
+            "Coupling",
+            "Cap",
+            "Flange adapter"
+          ],
+          "option_icons": {
+            "Elbow 90°": "icons/elbow.png",
+            "Elbow 45°": "icons/elbow.png",
+            "Tee": "icons/tee.png",
+            "Ball valve": "icons/valve.png",
+            "Reducer": "icons/reducer.png",
+            "Coupling": "icons/pipe.png",
+            "Cap": "icons/cap.png",
+            "Flange adapter": "icons/flange.png"
+          },
+          "show": {
+            "standard": [
+              "PVC-U, PN16",
+              "PVC-U, PN10"
+            ]
           }
         },
         {
@@ -318,9 +467,69 @@
           "options": [
             "ISO, PN16",
             "ASME Sch 40",
-            "ASME Sch 80"
+            "ASME Sch 80",
+            "PVC-U, PN16",
+            "PVC-U, PN10"
           ],
-          "about": "Outside diameters and walls of the pipes, and the flanges that go with them: EN 10220 with PN16, or ASME B36.10 with Class 150."
+          "about": "Outside diameters and walls of the pipes, and the fittings that go with them: EN 10220 with PN16, ASME B36.10 with Class 150, or glued PVC-U in metric sizes (EN ISO 1452)."
+        },
+        {
+          "id": "glued_size",
+          "label": "Size",
+          "kind": "choice",
+          "default": "d63",
+          "options": [
+            "d16",
+            "d20",
+            "d25",
+            "d32",
+            "d40",
+            "d50",
+            "d63",
+            "d75",
+            "d90",
+            "d110",
+            "d125",
+            "d140",
+            "d160"
+          ],
+          "show": {
+            "standard": [
+              "PVC-U, PN16",
+              "PVC-U, PN10"
+            ]
+          },
+          "about": "The outside diameter of the pipe. On a port, the port's own size is used."
+        },
+        {
+          "id": "glued_second",
+          "label": "Second size",
+          "kind": "choice",
+          "default": "d50",
+          "options": [
+            "d16",
+            "d20",
+            "d25",
+            "d32",
+            "d40",
+            "d50",
+            "d63",
+            "d75",
+            "d90",
+            "d110",
+            "d125",
+            "d140",
+            "d160"
+          ],
+          "show": {
+            "glued_type": [
+              "Reducer"
+            ],
+            "standard": [
+              "PVC-U, PN16",
+              "PVC-U, PN10"
+            ]
+          }
         },
         {
           "id": "size",
@@ -340,6 +549,13 @@
             "DN150 (6 in)",
             "DN200 (8 in)"
           ],
+          "show": {
+            "standard": [
+              "ISO, PN16",
+              "ASME Sch 40",
+              "ASME Sch 80"
+            ]
+          },
           "about": "On a port, the port's own size is used."
         },
         {
@@ -363,6 +579,11 @@
           "show": {
             "type": [
               "Reducer"
+            ],
+            "standard": [
+              "ISO, PN16",
+              "ASME Sch 40",
+              "ASME Sch 80"
             ]
           }
         },
@@ -376,6 +597,11 @@
               "Gate valve",
               "Ball valve",
               "Check valve"
+            ],
+            "standard": [
+              "ISO, PN16",
+              "ASME Sch 40",
+              "ASME Sch 80"
             ]
           },
           "about": "With it a pipe can go on from the valve."
@@ -1112,6 +1338,491 @@
         "inputs": {
           "type": "Cap",
           "size": "DN100 (4 in)"
+        }
+      },
+      {
+        "id": "pvc-elbow-90-d20",
+        "group": "PVC-U, glued",
+        "label": "Elbow 90° d20",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Elbow 90°",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d20"
+        }
+      },
+      {
+        "id": "pvc-elbow-90-d32",
+        "group": "PVC-U, glued",
+        "label": "Elbow 90° d32",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Elbow 90°",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d32"
+        }
+      },
+      {
+        "id": "pvc-elbow-90-d50",
+        "group": "PVC-U, glued",
+        "label": "Elbow 90° d50",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Elbow 90°",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d50"
+        }
+      },
+      {
+        "id": "pvc-elbow-90-d63",
+        "group": "PVC-U, glued",
+        "label": "Elbow 90° d63",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Elbow 90°",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d63"
+        }
+      },
+      {
+        "id": "pvc-elbow-90-d110",
+        "group": "PVC-U, glued",
+        "label": "Elbow 90° d110",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Elbow 90°",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d110"
+        }
+      },
+      {
+        "id": "pvc-elbow-45-d20",
+        "group": "PVC-U, glued",
+        "label": "Elbow 45° d20",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Elbow 45°",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d20"
+        }
+      },
+      {
+        "id": "pvc-elbow-45-d32",
+        "group": "PVC-U, glued",
+        "label": "Elbow 45° d32",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Elbow 45°",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d32"
+        }
+      },
+      {
+        "id": "pvc-elbow-45-d50",
+        "group": "PVC-U, glued",
+        "label": "Elbow 45° d50",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Elbow 45°",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d50"
+        }
+      },
+      {
+        "id": "pvc-elbow-45-d63",
+        "group": "PVC-U, glued",
+        "label": "Elbow 45° d63",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Elbow 45°",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d63"
+        }
+      },
+      {
+        "id": "pvc-elbow-45-d110",
+        "group": "PVC-U, glued",
+        "label": "Elbow 45° d110",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Elbow 45°",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d110"
+        }
+      },
+      {
+        "id": "pvc-tee-d20",
+        "group": "PVC-U, glued",
+        "label": "Tee d20",
+        "icon": "icons/tee.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Tee",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d20"
+        }
+      },
+      {
+        "id": "pvc-tee-d32",
+        "group": "PVC-U, glued",
+        "label": "Tee d32",
+        "icon": "icons/tee.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Tee",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d32"
+        }
+      },
+      {
+        "id": "pvc-tee-d50",
+        "group": "PVC-U, glued",
+        "label": "Tee d50",
+        "icon": "icons/tee.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Tee",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d50"
+        }
+      },
+      {
+        "id": "pvc-tee-d63",
+        "group": "PVC-U, glued",
+        "label": "Tee d63",
+        "icon": "icons/tee.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Tee",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d63"
+        }
+      },
+      {
+        "id": "pvc-tee-d110",
+        "group": "PVC-U, glued",
+        "label": "Tee d110",
+        "icon": "icons/tee.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Tee",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d110"
+        }
+      },
+      {
+        "id": "pvc-ball-valve-d20",
+        "group": "PVC-U, glued",
+        "label": "Ball valve d20",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Ball valve",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d20"
+        }
+      },
+      {
+        "id": "pvc-ball-valve-d32",
+        "group": "PVC-U, glued",
+        "label": "Ball valve d32",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Ball valve",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d32"
+        }
+      },
+      {
+        "id": "pvc-ball-valve-d50",
+        "group": "PVC-U, glued",
+        "label": "Ball valve d50",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Ball valve",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d50"
+        }
+      },
+      {
+        "id": "pvc-ball-valve-d63",
+        "group": "PVC-U, glued",
+        "label": "Ball valve d63",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Ball valve",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d63"
+        }
+      },
+      {
+        "id": "pvc-ball-valve-d110",
+        "group": "PVC-U, glued",
+        "label": "Ball valve d110",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Ball valve",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d110"
+        }
+      },
+      {
+        "id": "pvc-reducer-d20",
+        "group": "PVC-U, glued",
+        "label": "Reducer d20 to d16",
+        "icon": "icons/reducer.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Reducer",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d20",
+          "glued_second": "d16"
+        }
+      },
+      {
+        "id": "pvc-reducer-d32",
+        "group": "PVC-U, glued",
+        "label": "Reducer d32 to d25",
+        "icon": "icons/reducer.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Reducer",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d32",
+          "glued_second": "d25"
+        }
+      },
+      {
+        "id": "pvc-reducer-d50",
+        "group": "PVC-U, glued",
+        "label": "Reducer d50 to d40",
+        "icon": "icons/reducer.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Reducer",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d50",
+          "glued_second": "d40"
+        }
+      },
+      {
+        "id": "pvc-reducer-d63",
+        "group": "PVC-U, glued",
+        "label": "Reducer d63 to d50",
+        "icon": "icons/reducer.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Reducer",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d63",
+          "glued_second": "d50"
+        }
+      },
+      {
+        "id": "pvc-reducer-d110",
+        "group": "PVC-U, glued",
+        "label": "Reducer d110 to d90",
+        "icon": "icons/reducer.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Reducer",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d110",
+          "glued_second": "d90"
+        }
+      },
+      {
+        "id": "pvc-coupling-d20",
+        "group": "PVC-U, glued",
+        "label": "Coupling d20",
+        "icon": "icons/pipe.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Coupling",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d20"
+        }
+      },
+      {
+        "id": "pvc-coupling-d32",
+        "group": "PVC-U, glued",
+        "label": "Coupling d32",
+        "icon": "icons/pipe.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Coupling",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d32"
+        }
+      },
+      {
+        "id": "pvc-coupling-d50",
+        "group": "PVC-U, glued",
+        "label": "Coupling d50",
+        "icon": "icons/pipe.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Coupling",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d50"
+        }
+      },
+      {
+        "id": "pvc-coupling-d63",
+        "group": "PVC-U, glued",
+        "label": "Coupling d63",
+        "icon": "icons/pipe.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Coupling",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d63"
+        }
+      },
+      {
+        "id": "pvc-coupling-d110",
+        "group": "PVC-U, glued",
+        "label": "Coupling d110",
+        "icon": "icons/pipe.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Coupling",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d110"
+        }
+      },
+      {
+        "id": "pvc-cap-d20",
+        "group": "PVC-U, glued",
+        "label": "Cap d20",
+        "icon": "icons/cap.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Cap",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d20"
+        }
+      },
+      {
+        "id": "pvc-cap-d32",
+        "group": "PVC-U, glued",
+        "label": "Cap d32",
+        "icon": "icons/cap.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Cap",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d32"
+        }
+      },
+      {
+        "id": "pvc-cap-d50",
+        "group": "PVC-U, glued",
+        "label": "Cap d50",
+        "icon": "icons/cap.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Cap",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d50"
+        }
+      },
+      {
+        "id": "pvc-cap-d63",
+        "group": "PVC-U, glued",
+        "label": "Cap d63",
+        "icon": "icons/cap.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Cap",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d63"
+        }
+      },
+      {
+        "id": "pvc-cap-d110",
+        "group": "PVC-U, glued",
+        "label": "Cap d110",
+        "icon": "icons/cap.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Cap",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d110"
+        }
+      },
+      {
+        "id": "pvc-flange-adapter-d20",
+        "group": "PVC-U, glued",
+        "label": "Flange adapter d20",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Flange adapter",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d20"
+        }
+      },
+      {
+        "id": "pvc-flange-adapter-d32",
+        "group": "PVC-U, glued",
+        "label": "Flange adapter d32",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Flange adapter",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d32"
+        }
+      },
+      {
+        "id": "pvc-flange-adapter-d50",
+        "group": "PVC-U, glued",
+        "label": "Flange adapter d50",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Flange adapter",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d50"
+        }
+      },
+      {
+        "id": "pvc-flange-adapter-d63",
+        "group": "PVC-U, glued",
+        "label": "Flange adapter d63",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Flange adapter",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d63"
+        }
+      },
+      {
+        "id": "pvc-flange-adapter-d110",
+        "group": "PVC-U, glued",
+        "label": "Flange adapter d110",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "glued_type": "Flange adapter",
+          "standard": "PVC-U, PN16",
+          "glued_size": "d110"
         }
       },
       {

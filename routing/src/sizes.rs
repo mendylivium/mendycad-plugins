@@ -1,4 +1,8 @@
-//! Sizes of pipes and fittings, mm.
+//! Sizes of pipes and fittings, mm. Steel is in here; PVC-U is read from
+//! `ranges/pvc-u.json` beside the program, where its values can be changed.
+
+use serde_json::Value;
+use std::sync::OnceLock;
 
 pub struct Size {
     pub dn: &'static str,
@@ -19,9 +23,42 @@ pub struct Size {
     pub class150: Flange,
     /// Between the faces of a flanged valve: EN 558 series 14, ASME B16.10.
     pub valve: (f64, f64),
+    /// Its pipes are glued into sockets, not welded.
+    pub glue: Option<Glue>,
+}
+
+/// A glued fitting from its center: to where the pipe stops, to the mouth of
+/// the socket, and the outside of the socket.
+#[derive(Clone, Copy, Debug)]
+pub struct Socket {
+    pub stop: f64,
+    pub mouth: f64,
+    pub out: f64,
+}
+
+impl Socket {
+    pub fn depth(&self) -> f64 {
+        self.mouth - self.stop
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Glue {
+    pub elbow90: Socket,
+    pub elbow45: Socket,
+    pub tee: Socket,
+    /// Between two pipes in a coupling.
+    pub rib: f64,
+    /// The flange its adapter is bolted to; none is made for some sizes.
+    pub flange: Option<&'static str>,
+    /// To the stop at the inlet and at the outlet, outside, height.
+    pub valve: Option<[f64; 4]>,
+    /// kg per mm³.
+    pub density: f64,
 }
 
 /// Outside, bolt circle, holes and their size, thickness, length through the hub.
+#[derive(Clone, Copy)]
 pub struct Flange {
     pub od: f64,
     pub circle: f64,
@@ -37,7 +74,7 @@ const fn f(od: f64, circle: f64, holes: u32, hole: f64, t: f64, neck: f64) -> Fl
 
 macro_rules! sizes {
     ($($dn:literal $nps:literal $iso:expr, $asme:expr, $elbow:expr, $tee:expr, $cap:expr, $red:expr, $pn:expr, $cl:expr, $valve:expr;)*) => {
-        pub const SIZES: &[Size] = &[$(Size { dn: $dn, nps: $nps, iso: $iso, asme: $asme, long: $elbow.0, short: $elbow.1, tee: $tee, cap: $cap, reducer: $red, pn16: $pn, class150: $cl, valve: $valve }),*];
+        pub const SIZES: &[Size] = &[$(Size { dn: $dn, nps: $nps, iso: $iso, asme: $asme, long: $elbow.0, short: $elbow.1, tee: $tee, cap: $cap, reducer: $red, pn16: $pn, class150: $cl, valve: $valve, glue: None }),*];
     };
 }
 
@@ -60,6 +97,64 @@ pub enum Standard {
     Iso,
     /// Schedule 40, or 80.
     Asme(u32),
+    /// PVC-U of PN10, or 16.
+    Pvc(u32),
+}
+
+/// The sizes of a standard; what is wrong with the file they are read from.
+pub fn all(standard: Standard) -> Result<&'static [Size], String> {
+    if !matches!(standard, Standard::Pvc(_)) {
+        return Ok(SIZES);
+    }
+    static READ: OnceLock<Result<Vec<Size>, String>> = OnceLock::new();
+    let read = || {
+        let file = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("ranges").join("pvc-u.json")));
+        match file.filter(|f| f.is_file()) {
+            Some(f) => std::fs::read_to_string(&f).map_err(|e| e.to_string()).and_then(|t| range(&t)).map_err(|e| format!("{} cannot be used: {e}", f.display())),
+            None => range(include_str!("../ranges/pvc-u.json")),
+        }
+    };
+    READ.get_or_init(read).as_deref().map_err(String::clone)
+}
+
+/// A range of glued pipes from its file.
+pub fn range(text: &str) -> Result<Vec<Size>, String> {
+    let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let density = v["density"].as_f64().filter(|d| *d > 0.0).ok_or("density is missing.")?;
+    let mut out: Vec<Size> = vec![];
+    for r in v["sizes"].as_array().ok_or("sizes are missing.")? {
+        // (Kept for as long as the program runs, which is for one answer.)
+        let word = |k: &str| r[k].as_str().filter(|s| !s.is_empty()).map(|s| &*Box::leak(s.to_string().into_boxed_str()));
+        let name = word("size").ok_or("a size has no name.")?;
+        let list = |k: &str, n: usize| -> Result<Vec<f64>, String> {
+            let l: Vec<f64> = r[k].as_array().into_iter().flatten().filter_map(Value::as_f64).filter(|x| *x > 0.0).collect();
+            if l.len() == n { Ok(l) } else { Err(format!("{k} of {name} needs {n} lengths.")) }
+        };
+        let one = |k: &str| r[k].as_f64().filter(|x| *x > 0.0).ok_or(format!("{k} of {name} is missing."));
+        let od = one("outside")?;
+        let pn16 = one("PN16")?;
+        let pn10 = if r["PN10"].is_null() { 0.0 } else { one("PN10")? };
+        let socket = |k: &str| -> Result<Socket, String> {
+            let l = list(k, 3)?;
+            if l[1] <= l[0] || l[2] <= od {
+                return Err(format!("{k} of {name}: the socket is not deeper than its stop, or not wider than the pipe."));
+            }
+            Ok(Socket { stop: l[0], mouth: l[1], out: l[2] })
+        };
+        if 2.0 * pn16.max(pn10) >= od {
+            return Err(format!("the wall of {name} is too thick."));
+        }
+        let flange = word("flange");
+        let like = match flange {
+            Some(f) => SIZES.iter().find(|s| s.dn == f).ok_or(format!("the flange {f} of {name} is not known."))?,
+            None => &SIZES[0],
+        };
+        let valve = if r["valve"].is_null() { None } else { list("valve", 4)?.try_into().ok() };
+        let glue = Glue { elbow90: socket("elbow90")?, elbow45: socket("elbow45")?, tee: socket("tee")?, rib: one("rib")?, flange, valve, density };
+        let stop = glue.elbow90.stop;
+        out.push(Size { dn: name, nps: name, iso: (od, pn16), asme: (od, pn10, 0.0), long: stop, short: stop, tee: glue.tee.stop, cap: glue.tee.depth(), reducer: glue.rib, pn16: like.pn16, class150: like.class150, valve: (0.0, 0.0), glue: Some(glue) });
+    }
+    if out.is_empty() { Err("there are no sizes.".into()) } else { Ok(out) }
 }
 
 /// A size in its standard.
@@ -71,22 +166,32 @@ pub struct Pipe {
 
 impl Pipe {
     pub fn of(size: &str, standard: Standard) -> Option<Pipe> {
-        let size = SIZES.iter().find(|s| s.dn.eq_ignore_ascii_case(size.trim()) || s.nps.eq_ignore_ascii_case(size.trim()))?;
-        Some(Pipe { size, standard })
+        let size = all(standard).ok()?.iter().find(|s| s.dn.eq_ignore_ascii_case(size.trim()) || s.nps.eq_ignore_ascii_case(size.trim()))?;
+        Some(Pipe { size, standard }).filter(|p| p.wall() > 0.0)
+    }
+
+    /// The glued pipe whose adapter fits a flange of this size.
+    pub fn to_flange(dn: &str, standard: Standard) -> Option<Pipe> {
+        let size = all(standard).ok()?.iter().find(|s| s.glue.and_then(|g| g.flange).is_some_and(|f| f.eq_ignore_ascii_case(dn.trim())))?;
+        Some(Pipe { size, standard }).filter(|p| p.wall() > 0.0)
+    }
+
+    pub fn glue(&self) -> Option<&'static Glue> {
+        self.size.glue.as_ref()
     }
 
     pub fn od(&self) -> f64 {
         match self.standard {
-            Standard::Iso => self.size.iso.0,
             Standard::Asme(_) => self.size.asme.0,
+            _ => self.size.iso.0,
         }
     }
 
     pub fn wall(&self) -> f64 {
         match self.standard {
-            Standard::Iso => self.size.iso.1,
+            Standard::Iso | Standard::Pvc(16) => self.size.iso.1,
             Standard::Asme(80) => self.size.asme.2,
-            Standard::Asme(_) => self.size.asme.1,
+            Standard::Asme(_) | Standard::Pvc(_) => self.size.asme.1,
         }
     }
 
@@ -95,7 +200,7 @@ impl Pipe {
     }
 
     pub fn label(&self) -> &'static str {
-        if self.standard == Standard::Iso { self.size.dn } else { self.size.nps }
+        if matches!(self.standard, Standard::Asme(_)) { self.size.nps } else { self.size.dn }
     }
 
     /// How it is written with its wall.
@@ -103,18 +208,23 @@ impl Pipe {
         match self.standard {
             Standard::Iso => format!("{} {} x {}", self.size.dn, self.od(), self.wall()),
             Standard::Asme(s) => format!("{} Sch {s}", self.size.nps),
+            Standard::Pvc(_) => format!("PVC-U {} x {}", self.size.dn, self.wall()),
         }
     }
 
     pub fn flange(&self) -> &'static Flange {
-        if self.standard == Standard::Iso { &self.size.pn16 } else { &self.size.class150 }
+        if matches!(self.standard, Standard::Asme(_)) { &self.size.class150 } else { &self.size.pn16 }
     }
 
     pub fn rating(&self) -> &'static str {
-        if self.standard == Standard::Iso { "PN16" } else { "Class 150" }
+        match self.standard {
+            Standard::Asme(_) => "Class 150",
+            Standard::Pvc(10) => "PN10",
+            _ => "PN16",
+        }
     }
 
     pub fn valve(&self) -> f64 {
-        if self.standard == Standard::Iso { self.size.valve.0 } else { self.size.valve.1 }
+        if matches!(self.standard, Standard::Asme(_)) { self.size.valve.1 } else { self.size.valve.0 }
     }
 }

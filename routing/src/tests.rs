@@ -263,3 +263,108 @@ fn what_cannot_be_bought_or_made_is_told() {
     let short = json!({"points": [free([0.0; 3]), free([170.0, 0.0, 0.0]), free([170.0, 0.0, 180.0]), free([900.0, 0.0, 180.0])], "size": "DN50", "auto": false, "least": 50});
     assert!(route(&short).unwrap().told().contains("a pipe of only 28 mm"), "{}", route(&short).unwrap().told());
 }
+
+// ---- glued ----
+
+fn cut(r: &Route) -> Vec<f64> {
+    r.pieces.iter().filter_map(|p| p.cut).map(|c| (c.0 * 10.0).round() / 10.0).collect()
+}
+
+fn pvc_line(x: f64) -> Value {
+    json!({"points": [port([x, 150.0, 0.0], [1.0, 0.0, 0.0], "d63", "pipe"), free([-1700.0, 150.0, 0.0]), free([-1700.0, 150.0, 800.0]), free([-500.0, 150.0, 800.0]), free([-500.0, 900.0, 800.0])],
+        "standard": "PVC-U, PN16", "glued_size": "As the port", "auto": false, "least": 50, "valves": [free([-1100.0, 150.0, 800.0])]})
+}
+
+/// A line that was worked out by hand (issue 45): each pipe goes from
+/// stop to stop.
+#[test]
+fn a_glued_line_is_cut_as_by_hand() {
+    let r = route(&pvc_line(-2200.0)).unwrap();
+    assert_eq!(cut(&r), [466.0, 732.0, 506.8, 520.4, 716.0]);
+    assert!(r.told().starts_with("2941.2 mm of PVC-U d63 x 4.7, 3 elbows") && !r.told().contains("Warning"), "{}", r.told());
+    let count = |n: &str| r.pieces.iter().filter(|p| p.part.name.starts_with(n)).count();
+    assert_eq!((count("Elbow PVC-U d63 x 4.7 90°"), count("Union ball valve PVC-U d63"), r.pieces.len()), (3, 1, 9));
+    let moved = route(&pvc_line(-2400.0)).unwrap();
+    assert_eq!(cut(&moved), [666.0, 732.0, 506.8, 520.4, 716.0]);
+    // Of PN10 it is the same line with a thinner wall.
+    let mut i = pvc_line(-2200.0);
+    i["standard"] = json!("PVC-U, PN10");
+    let r = route(&i).unwrap();
+    assert!((r.length() - 2941.2).abs() < 0.01 && r.told().contains("d63 x 3,"));
+}
+
+/// Every pipe ends at the stop of a fitting, on its axis, and every fitting
+/// has a pipe between it and the next.
+fn stops_meet(r: &Route) {
+    let pipes: Vec<(V, V)> = r.pieces.iter().filter(|p| p.cut.is_some()).map(|p| (p.at, add(p.at, p.u, p.cut.unwrap().0))).collect();
+    for p in r.pieces.iter().filter(|p| p.part.name.contains("PVC-U") && p.cut.is_none()) {
+        let made = [crate::parts::glued::elbow(&r.pipe, 90.0).unwrap(), crate::parts::glued::elbow(&r.pipe, 45.0).unwrap(), crate::parts::glued::tee(&r.pipe).unwrap(), crate::parts::glued::coupling(&r.pipe).unwrap()];
+        let Some(whole) = made.into_iter().find(|m| m.name == p.part.name) else { continue };
+        let whole = Placed { part: whole, ..p.clone() };
+        for name in whole.part.ports.iter().map(|q| q.name).filter(|n| *n != "branch") {
+            let (at, _) = whole.port(name);
+            assert!(pipes.iter().any(|(a, b)| dist(*a, at) < 0.01 || dist(*b, at) < 0.01), "{} {name} at {at:?}: {pipes:?}", p.tag);
+        }
+    }
+}
+
+#[test]
+fn glued_pipes_reach_the_stops() {
+    let ends = |a: &str, b: &str| json!([port([0.0; 3], UP, a, "flange"), port([1500.0, 700.0, 900.0], [-1.0, 0.0, 0.0], b, "flange")]);
+    for (a, b, size) in [("DN50", "DN50", "As the port"), ("DN50", "DN40", "As the port"), ("DN40", "DN50", "d50"), ("DN25", "DN80", "d63")] {
+        for solution in [1, 2, 5] {
+            let i = json!({"points": ends(a, b), "standard": "PVC-U, PN16", "glued_size": size, "auto": true, "solution": solution, "least": 50, "bolts": true, "stock": 400});
+            let r = route(&i).unwrap_or_else(|e| panic!("{a} {b} {size}: {e}"));
+            stops_meet(&r);
+            assert!(!r.told().contains("Warning"), "{a} {b} {size} {solution}: {}", r.told());
+            let count = |n: &str| r.pieces.iter().filter(|p| p.part.name.starts_with(n)).count();
+            assert_eq!((count("Flange adapter"), count("Bolt set")), (2, 2));
+            assert!(count("Coupling") > 0 && cut(&r).iter().all(|c| *c >= 44.0 && *c <= 400.0), "{:?}", cut(&r));
+        }
+    }
+    // Nothing is made of what is not sold.
+    let mut i = pvc_line(-2200.0);
+    i["points"][4] = json!(free([-300.0, 900.0, 800.0]));
+    assert!(route(&i).err().unwrap().contains("Glued elbows are made in 45° and 90° only"));
+    let small = json!({"points": [port([0.0; 3], UP, "d25", "pipe"), free([0.0, 900.0, 0.0])], "standard": "PVC-U, PN10"});
+    assert!(route(&small).err().unwrap().contains("\"d25\""));
+    let steel = json!({"points": [port([0.0; 3], UP, "d63", "pipe"), free([0.0, 900.0, 0.0])]});
+    assert!(route(&steel).err().unwrap().contains("choose the Standard PVC-U"));
+}
+
+/// 45° elbows, a tee and a valve too near to them: moved as far as the
+/// sockets need.
+#[test]
+fn sockets_do_not_run_into_each_other() {
+    let i = json!({"points": [free([0.0; 3]), free([800.0, 0.0, 0.0]), free([1300.0, 0.0, 500.0]), free([2000.0, 0.0, 500.0])], "standard": "PVC-U, PN16", "glued_size": "d110", "auto": false,
+        "least": 0, "tees": [free([700.0, 0.0, 0.0])], "valves": [free([1400.0, 0.0, 500.0])]});
+    let r = route(&i).unwrap();
+    stops_meet(&r);
+    assert!(cut(&r).iter().all(|c| *c > 123.9) && !r.told().contains("Warning"), "{:?} {}", cut(&r), r.told());
+}
+
+#[test]
+fn glued_fittings_on_ports() {
+    let on = |kind: &str, size: &str, what: &str| {
+        let i = json!({"at": [port([0.0; 3], UP, size, kind)], "standard": "PVC-U, PN16", "glued_type": what, "glued_size": "d63"});
+        fitting(&i).unwrap_or_else(|e| panic!("{what} on {kind}: {e}")).0
+    };
+    for what in ["Elbow 90°", "Elbow 45°", "Tee", "Ball valve", "Reducer", "Coupling", "Cap", "Flange adapter"] {
+        assert_eq!(on("pipe", "d63", what).len(), 1, "{what}");
+        let p = on("socket", "d63", what);
+        assert_eq!(p.len(), if what == "Reducer" { 1 } else { 2 }, "{what}");
+        let p = on("flange", "DN50", what);
+        assert!(p.iter().any(|q| q.part.name == "Flange adapter PVC-U d63 DN50 PN16"), "{what}");
+    }
+    assert!(fitting(&json!({"at": [port([0.0; 3], UP, "d140", "pipe")], "standard": "PVC-U, PN16", "glued_type": "Ball valve"})).err().unwrap().contains("no ball valve for d140"));
+}
+
+/// The file of the range is told what is wrong with it.
+#[test]
+fn a_range_is_checked() {
+    let good = include_str!("../ranges/pvc-u.json");
+    let all = crate::sizes::range(good).unwrap();
+    assert_eq!((all.len(), all[6].dn, all[6].iso), (13, "d63", (63.0, 4.7)));
+    assert!(crate::sizes::range(&good.replace("[34, 72, 75.5]", "[34, 30, 75.5]")).err().unwrap().contains("d63"));
+    assert!(crate::sizes::range(&good.replacen("\"outside\": 16", "\"outside\": \"16\"", 1)).err().unwrap().contains("outside of d16"));
+}

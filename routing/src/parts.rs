@@ -1,5 +1,7 @@
 //! The parts of a route, as modelling steps for Mendy, with their ports.
 
+pub mod glued;
+
 use crate::path::{V, beside, cross, turned};
 use crate::sizes::{Flange, Pipe, Standard};
 use serde_json::{Value, json};
@@ -108,12 +110,16 @@ fn color(rgb: V) -> Value {
 }
 
 pub fn pipe(p: &Pipe, length: f64) -> Part {
+    let mut steps = vec![
+        json!({"tool": "create_sketch", "args": {"plane": "front", "name": "Section", "entities": [circle([0.0; 2], p.od()), circle([0.0; 2], p.bore())]}}),
+        json!({"tool": "extrude", "args": {"sketch": "Section", "depth": round(length), "name": "Pipe"}}),
+    ];
+    if p.glue().is_some() {
+        glued::paint_pipe(&mut steps);
+    }
     Part {
         name: format!("Pipe {} L{}", p.full(), round((length * 100.0).round() / 100.0)),
-        steps: vec![
-            json!({"tool": "create_sketch", "args": {"plane": "front", "name": "Section", "entities": [circle([0.0; 2], p.od()), circle([0.0; 2], p.bore())]}}),
-            json!({"tool": "extrude", "args": {"sketch": "Section", "depth": round(length), "name": "Pipe"}}),
-        ],
+        steps,
         ports: vec![],
         along: Along::Z,
         length,
@@ -121,7 +127,7 @@ pub fn pipe(p: &Pipe, length: f64) -> Part {
 }
 
 pub fn mass(p: &Pipe, length: f64) -> f64 {
-    std::f64::consts::PI * (p.od() - p.wall()) * p.wall() * length * STEEL
+    std::f64::consts::PI * (p.od() - p.wall()) * p.wall() * length * p.glue().map_or(STEEL, |g| g.density)
 }
 
 /// From the origin along +Z, bending toward +X.
@@ -340,12 +346,12 @@ fn holes(name: &str, plane: &str, center: [f64; 2], from: f64, f: &Flange) -> [V
 fn bolt(p: &Pipe) -> (f64, &'static str) {
     let hole = p.flange().hole;
     match p.standard {
-        Standard::Iso if hole < 16.0 => (12.0, "M12"),
-        Standard::Iso if hole < 20.0 => (16.0, "M16"),
-        Standard::Iso => (20.0, "M20"),
-        _ if hole < 17.0 => (12.7, "1/2 in"),
-        _ if hole < 20.0 => (15.875, "5/8 in"),
-        _ => (19.05, "3/4 in"),
+        Standard::Asme(_) if hole < 17.0 => (12.7, "1/2 in"),
+        Standard::Asme(_) if hole < 20.0 => (15.875, "5/8 in"),
+        Standard::Asme(_) => (19.05, "3/4 in"),
+        _ if hole < 16.0 => (12.0, "M12"),
+        _ if hole < 20.0 => (16.0, "M16"),
+        _ => (20.0, "M20"),
     }
 }
 
@@ -368,23 +374,25 @@ fn root(p: &Pipe) -> f64 {
     (clear(p.flange()) - hub(p)).clamp(1.0, 6.0)
 }
 
-/// The bolts, washers and nuts of two flanges that meet at the origin.
-pub fn bolts(p: &Pipe) -> Part {
+/// The bolts, washers and nuts of two flanges that meet at the origin; how
+/// thick the one toward +X is, if it is not a common one.
+pub fn bolts(p: &Pipe, thick: Option<f64>) -> Part {
     let (f, (d, size)) = (p.flange(), bolt(p));
     let (washer, nut) = (d * 0.17, d * 0.85);
-    let end = f.t + washer + nut + d * 0.3;
+    let (front, more) = (thick.unwrap_or(f.t), washer + nut + d * 0.3);
+    let (end, back) = (front + more, f.t + more);
     let at = || ring([0.0; 2], f.circle / 2.0, f.holes);
     let mut s = vec![];
-    s.extend(block("Bolts", "right", at().map(|c| circle(c, d)).collect(), -end, 2.0 * end));
+    s.extend(block("Bolts", "right", at().map(|c| circle(c, d)).collect(), -back, back + end));
     let washers: Vec<Value> = at().map(|c| circle(c, d * 1.75)).collect();
-    s.extend(block("Washers", "right", washers.clone(), f.t, washer));
+    s.extend(block("Washers", "right", washers.clone(), front, washer));
     s.extend(block("Washers behind", "right", washers, -f.t - washer, washer));
     let nuts = hexes([0.0; 2], f.circle / 2.0, f.holes, d * 1.5);
-    s.extend(block("Nuts", "right", nuts.clone(), f.t + washer, nut));
+    s.extend(block("Nuts", "right", nuts.clone(), front + washer, nut));
     s.extend(block("Nuts behind", "right", nuts, -f.t - washer - nut, nut));
     s.push(color(DARK));
     s.push(paint("Bolts", STEM));
-    Part { name: format!("Bolt set {size} x {}, {} pcs", (2.0 * end).round(), f.holes), steps: s, ports: vec![], along: Along::X, length: 0.0 }
+    Part { name: format!("Bolt set {size} x {}, {} pcs", (back + end).round(), f.holes), steps: s, ports: vec![], along: Along::X, length: 0.0 }
 }
 
 fn raised(f: &Flange) -> f64 {
