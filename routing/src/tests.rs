@@ -431,3 +431,49 @@ fn a_click_on_a_part_takes_its_best_port() {
     let e = answer(&b, &mut no);
     assert!(e["edit"]["data"]["ends"][0]["port"] != e["edit"]["data"]["ends"][1]["port"], "{e}");
 }
+
+#[test]
+fn each_tee_has_its_angle() {
+    let mut i = json!({"points": [free([0.0; 3]), free([6000.0, 0.0, 0.0])], "size": "DN50", "auto": false, "tees": [free([1000.0, 0.0, 0.0]), free([3000.0, 0.0, 0.0]), free([5000.0, 0.0, 0.0])], "branch_turn": 90.0, "branch_turns": "0, , -90"});
+    let out = |i: &Value| -> Vec<V> {
+        let r = route(i).unwrap();
+        (1..=3).map(|n| r.pieces.iter().find(|p| p.tag == format!("tee{n}")).unwrap().port("branch").1.map(|x| x.round() + 0.0)).collect()
+    };
+    assert_eq!(out(&i), [UP, [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]]);
+    i["branch_turns"] = json!("");
+    assert_eq!(out(&i), [[0.0, 0.0, 1.0]; 3]);
+    i["branch_turns"] = json!("1, 2, 3, 4");
+    assert!(route(&i).err().unwrap().contains("4 angles for 3"));
+    i["branch_turns"] = json!("up");
+    assert!(route(&i).is_err());
+}
+
+#[test]
+fn saddles_leave_the_pipe_whole() {
+    for (std, key, size, branch) in [("ISO", "size", "DN50", "DN25"), ("PVC-U, PN16", "glued_size", "d63", "d32")] {
+        let mut i = json!({"points": [free([0.0; 3]), free([6000.0, 0.0, 0.0])], "standard": std, "auto": false, "saddles": [free([1000.0, 30.0, 0.0]), free([1000.0, 30.0, 0.0]), free([3.0, 0.0, 0.0])], "saddle_turns": "0, 90"});
+        i[key] = json!(size);
+        let r = route(&i).unwrap();
+        assert_eq!(r.pieces.iter().filter(|p| p.cut.is_some()).count(), 1, "{std}: one pipe");
+        let at: Vec<&Placed> = r.pieces.iter().filter(|p| p.tag.starts_with("saddle")).collect();
+        let w = at[0].part.length;
+        assert!(at[0].part.name.ends_with(&format!("x {branch}")), "{}", at[0].part.name);
+        // Where it was put; the next beside it; the last off the end.
+        assert!((at[0].at[0] - (1000.0 - w / 2.0)).abs() < 1e-6 && ((at[1].at[0] - at[0].at[0]).abs() - w).abs() < 1e-6 && at[2].at[0] >= 0.0, "{std}");
+        assert!(dist(at[0].port("branch").1, UP) < 1e-9 && dist(at[1].port("branch").1, [0.0, 0.0, 1.0]) < 1e-9);
+        // The next route starts there.
+        assert_eq!(at[0].part.ports[0].kind, if std == "ISO" { "pipe" } else { "socket" });
+        i[if std == "ISO" { "saddle_size" } else { "glued_saddle" }] = json!(size);
+        assert!(route(&i).err().unwrap().contains("smaller one, or a tee"));
+    }
+}
+
+#[test]
+fn a_route_has_its_color() {
+    let mut i = json!({"points": [free([0.0; 3]), free([0.0, 1000.0, 0.0]), free([900.0, 1000.0, 0.0])], "size": "DN50", "auto": false, "color": "#ff0000", "valves": [free([400.0, 1000.0, 0.0])]});
+    let red = |i: &Value| -> Vec<String> { route(i).unwrap().pieces.iter().filter(|p| p.part.steps.last().is_some_and(|s| s["args"]["color"] == json!([1.0, 0.0, 0.0]))).map(|p| p.tag.clone()).collect() };
+    assert!(red(&i).is_empty());
+    i["paint"] = json!(true);
+    let r = red(&i);
+    assert!(r.iter().any(|t| t == "elbow1") && r.iter().filter(|t| t.starts_with("pipe")).count() == 3 && !r.iter().any(|t| t.starts_with("valve")), "{r:?}");
+}

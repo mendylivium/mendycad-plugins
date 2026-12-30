@@ -1,9 +1,9 @@
 {
   "name": "Routing",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "author": "Mendy CAD",
   "icon": "icons/pipe.png",
-  "about": "Pipes with elbows, flanges, valves, tees and reducers between the ports of an assembly. A route is a feature that follows the equipment it is connected to. Steel in ISO and ASME sizes, and glued PVC-U; with a library of parts to drag onto ports and a cut list.",
+  "about": "Pipes with elbows, flanges, valves, tees, saddle clamps and reducers between the ports of an assembly. A route is a feature that follows the equipment it is connected to. Steel in ISO and ASME sizes, and glued PVC-U; with a library of parts to drag onto ports and a cut list.",
   "mendy": "0.21.1",
   "min_mendy": "0.21.1",
   "run": [
@@ -154,6 +154,24 @@
           "kind": "bool",
           "default": true,
           "about": "At ports of another size than the pipe."
+        },
+        {
+          "id": "paint",
+          "label": "Own color",
+          "kind": "bool",
+          "default": false,
+          "about": "For the pipes, elbows, tees and the like of this route, to tell its line from others. Valves, clamps and bolts keep theirs."
+        },
+        {
+          "id": "color",
+          "label": "Color",
+          "kind": "color",
+          "default": "#2f7fd6",
+          "show": {
+            "paint": [
+              true
+            ]
+          }
         },
         {
           "id": "g_bend",
@@ -335,6 +353,97 @@
           "step": 15,
           "unit": "°",
           "about": "Round the pipe, from up."
+        },
+        {
+          "id": "branch_turns",
+          "label": "Own angles",
+          "kind": "text",
+          "about": "An angle for each tee, in the order of the list, with commas between them: 0, 90, -45. Empty: the Branch angle for all."
+        },
+        {
+          "id": "g_saddle",
+          "kind": "group",
+          "label": "Saddle Clamps",
+          "icon": "icons/saddle.png",
+          "closed": true,
+          "about": "Branches bolted round a pipe, which is drilled and not cut for them."
+        },
+        {
+          "id": "saddles",
+          "label": "Saddle clamps",
+          "kind": "points",
+          "about": "Click on the pipes of the route where they go. The branch is a port: start the next route there."
+        },
+        {
+          "id": "saddle_size",
+          "label": "Branch size",
+          "kind": "choice",
+          "options": [
+            "Automatic",
+            "DN15 (1/2 in)",
+            "DN20 (3/4 in)",
+            "DN25 (1 in)",
+            "DN32 (1 1/4 in)",
+            "DN40 (1 1/2 in)",
+            "DN50 (2 in)",
+            "DN65 (2 1/2 in)",
+            "DN80 (3 in)",
+            "DN100 (4 in)",
+            "DN150 (6 in)",
+            "DN200 (8 in)"
+          ],
+          "show": {
+            "standard": [
+              "ISO, PN16",
+              "ASME Sch 40",
+              "ASME Sch 80"
+            ]
+          },
+          "about": "Automatic: about half the size of the pipe."
+        },
+        {
+          "id": "glued_saddle",
+          "label": "Branch size",
+          "kind": "choice",
+          "options": [
+            "Automatic",
+            "d16",
+            "d20",
+            "d25",
+            "d32",
+            "d40",
+            "d50",
+            "d63",
+            "d75",
+            "d90",
+            "d110",
+            "d125",
+            "d140",
+            "d160"
+          ],
+          "show": {
+            "standard": [
+              "PVC-U, PN16",
+              "PVC-U, PN10"
+            ]
+          },
+          "about": "Automatic: about half the size of the pipe."
+        },
+        {
+          "id": "saddle_turn",
+          "label": "Branch angle",
+          "default": 0,
+          "min": -360,
+          "max": 360,
+          "step": 15,
+          "unit": "°",
+          "about": "Round the pipe, from up."
+        },
+        {
+          "id": "saddle_turns",
+          "label": "Own angles",
+          "kind": "text",
+          "about": "An angle for each clamp, in the order of the list, with commas between them: 0, 90, -45. Empty: the Branch angle for all."
         },
         {
           "id": "g_shop",

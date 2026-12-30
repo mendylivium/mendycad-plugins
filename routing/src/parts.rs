@@ -1,6 +1,7 @@
 //! The parts of a route, as modelling steps for Mendy, with their ports.
 
 pub mod glued;
+pub mod saddle;
 
 use crate::path::{V, beside, cross, turned};
 use crate::sizes::{Flange, Pipe, Standard};
@@ -105,7 +106,7 @@ fn cylinder(base: V, axis: &str, d: f64, height: f64, cut: bool) -> Value {
     json!({"tool": "cylinder", "args": {"base": base.map(round), "axis": axis, "diameter": round(d), "height": round(height), "cut": cut}})
 }
 
-fn color(rgb: V) -> Value {
+pub fn color(rgb: V) -> Value {
     json!({"tool": "set_appearance", "args": {"color": rgb}})
 }
 

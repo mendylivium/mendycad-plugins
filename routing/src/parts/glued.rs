@@ -5,7 +5,7 @@
 use super::*;
 use crate::sizes::{Glue, Socket};
 
-const GREY: V = [0.36, 0.39, 0.42];
+pub(super) const GREY: V = [0.36, 0.39, 0.42];
 const RING: V = [0.16, 0.17, 0.18];
 /// The balls at a bend are this much larger than the tubes that meet there:
 /// where they would only touch, a plug could be left in the bore.
@@ -26,7 +26,7 @@ fn socket(name: &'static str, at: V, out: V, p: &Pipe) -> Port {
 
 /// Turned from an outline of (along, radius) about a line through `at` in
 /// this direction, both on the plane of X and Z.
-fn tube(name: &str, at: [f64; 2], dir: [f64; 2], o: &Outline, cut: bool) -> [Value; 2] {
+pub(super) fn tube(name: &str, at: [f64; 2], dir: [f64; 2], o: &Outline, cut: bool) -> [Value; 2] {
     // (The sketch looks down on them: its Y is -Z.)
     let (at, dir) = ([at[0], -at[1]], [dir[0], -dir[1]]);
     let mut all = drawn(o, |[a, r]| [at[0] + a * dir[0] - r * dir[1], at[1] + a * dir[1] + r * dir[0]]);
@@ -39,7 +39,7 @@ fn tube(name: &str, at: [f64; 2], dir: [f64; 2], o: &Outline, cut: bool) -> [Val
 }
 
 /// The bead round the mouth of a socket: how long, and its radius.
-fn bead(s: &Socket) -> (f64, f64) {
+pub(super) fn bead(s: &Socket) -> (f64, f64) {
     ((s.depth() * 0.16).clamp(2.5, 12.0), s.out / 2.0 * 1.025 + 0.8)
 }
 
@@ -50,7 +50,7 @@ fn outside(s: &Socket) -> Outline {
 }
 
 /// And what it takes away: the bore, and wider where the pipe goes in.
-fn inside(s: &Socket, p: &Pipe) -> Outline {
+pub(super) fn inside(s: &Socket, p: &Pipe) -> Outline {
     let (b, r) = (p.bore() / 2.0, p.od() / 2.0);
     rounded(&[[0.0, 0.0, 0.0], [0.0, b, 0.0], [s.stop, b, 0.0], [s.stop, r, 0.0], [s.mouth + 2.0, r, 0.0], [s.mouth + 2.0, 0.0, 0.0]])
 }

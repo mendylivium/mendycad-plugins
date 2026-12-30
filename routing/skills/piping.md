@@ -39,6 +39,13 @@ needs:
 - **valves** and **tees** are points on the pipes; the pipe is cut for them. They keep their distance
   from the nearer end of their pipe when the route changes. A tee has a port named
   `branch`: start the next route there. `branch_turn` turns it round the pipe, from up.
+  `branch_turns` gives each tee its own, in the order of `tees`: "0, 90, -45".
+- **saddles** are points where a clamp with a branch goes round the pipe, which is drilled and not
+  cut: for a small branch on a big line, or on one that is there already. The branch is at most three
+  quarters of the pipe. `saddle_size` (steel) or `glued_saddle` (plastic) is its size, `saddle_turn` or
+  `saddle_turns` its angle from up. Its port is named `branch`, as that of a tee.
+- **paint** true with **color** "#2f7fd6" gives the pipes and fittings of the route a color, to tell
+  one line from another. Valves, clamps and bolts keep theirs.
 - **bolts** (on): a set of bolts, washers and nuts at each joint of two flanges, one component for
   each joint, named by its size and count for the bill of materials.
 - **stock** 6000 splits longer pipes; **gap** leaves room for the weld root.

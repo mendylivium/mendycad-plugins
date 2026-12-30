@@ -22,7 +22,7 @@ pub fn answer(request: &Value, ask: &mut dyn FnMut(Value) -> Value) -> Value {
             e["edit"]["data"] = r.data.clone();
             e["edit"]["data"]["ends"] = ends;
             // Where the points of valves and tees are now.
-            for k in ["valves", "tees"] {
+            for k in ["valves", "tees", "saddles"] {
                 e["edit"]["inputs"][k] = r.data[k].as_array().into_iter().flatten().map(|m| m["now"].clone()).collect();
             }
             e
@@ -140,6 +140,32 @@ fn flange_kind(name: &str, flanged: bool) -> Option<Kind> {
         "None" => None,
         _ => flanged.then_some(Kind::WeldNeck),
     }
+}
+
+/// The angle of each of several: its own from a list like "0, 90, -45", or
+/// the one for all where that has none.
+fn angles(i: &Value, own: &str, all: &str, n: usize) -> Result<Vec<f64>, String> {
+    let all = i[all].as_f64().unwrap_or(0.0);
+    let list = match &i[own] {
+        Value::Array(a) => a.iter().map(|v| v.as_f64().map(Some).ok_or(())).collect::<Result<Vec<_>, _>>(),
+        // (An empty place between two commas is the one for all.)
+        v => match v.as_str().unwrap_or_default().trim() {
+            "" => Ok(vec![]),
+            t => t.split([',', ';']).map(|x| x.trim().trim_end_matches('°').trim()).map(|x| if x.is_empty() { Ok(None) } else { x.parse::<f64>().map(Some).map_err(|_| ()) }).collect(),
+        },
+    };
+    let list = list.ok().filter(|l| l.iter().flatten().all(|a| a.is_finite())).ok_or("The angles are numbers with commas between them, one for each, as 0, 90, -45.")?;
+    if list.len() > n {
+        return Err(format!("There are {} angles for {n}: give one for each.", list.len()));
+    }
+    Ok((0..n).map(|k| list.get(k).copied().flatten().unwrap_or(all)).collect())
+}
+
+/// "#2f7fd6"
+fn rgb(v: &Value) -> Option<V> {
+    let h = v.as_str()?.strip_prefix('#').filter(|h| h.len() == 6 && h.is_ascii())?;
+    let part = |k: usize| u8::from_str_radix(&h[2 * k..2 * k + 2], 16).ok().map(|x| round(f64::from(x) / 255.0));
+    Some([part(0)?, part(1)?, part(2)?])
 }
 
 /// What a route is made in: the rest of the assembly, and what was kept with
@@ -463,6 +489,7 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
     // ---- valves and tees, on the nearest leg ----
     let (valves, valve_marks) = placed_on(&path, spots(&i["valves"]), &kept["valves"]);
     let (tees, tee_marks) = placed_on(&path, spots(&i["tees"]), &kept["tees"]);
+    let (saddles, saddle_marks) = placed_on(&path, spots(&i["saddles"]), &kept["saddles"]);
     let mut inline: Vec<Vec<Inline>> = legs.iter().map(|_| vec![]).collect();
     let mut put = |at: V, shift: f64, half: f64, what: String, make: Box<dyn Fn(V, V) -> Vec<Placed>>| {
         let on = |l: &(V, V, f64)| {
@@ -509,17 +536,20 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
         };
         put(at, 0.0, half + neck, format!("Valve {}", n + 1), Box::new(make));
     }
-    let angle = i["branch_turn"].as_f64().unwrap_or(0.0);
+    let turns = angles(i, "branch_turns", "branch_turn", tees.len())?;
     for (n, at) in tees.into_iter().enumerate() {
         let mut t = if glued.is_some() { parts::glued::tee(&pipe)? } else { parts::tee(&pipe) };
         t.ports.retain(|p| p.name == "branch");
-        let half = pipe.size.tee;
+        let (half, angle) = (pipe.size.tee, turns[n]);
         let make = move |at: V, u: V| vec![Placed::new(format!("tee{}", n + 1), t.clone(), add(at, u, -half), u, side(u, angle))];
         put(at, 0.0, half, format!("Tee {}", n + 1), Box::new(make));
     }
 
     // ---- the pipes between them ----
     let (mut bits, mut seams) = (0, 0);
+    // Where a saddle cannot go: into the sockets, and on what is in the line.
+    let deep = glued.map_or(0.0, |g| g.elbow90.depth());
+    let mut taken: Vec<Vec<(f64, f64)>> = vec![];
     let mut small: Vec<String> = vec![];
     let end = legs.len() - 1;
     for (k, (from, u, l)) in legs.iter().enumerate() {
@@ -595,8 +625,46 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
             }
             (at, before) = (*next, gap);
         }
+        taken.push(list.iter().map(|x| (x.at - x.half - deep, x.at + x.half + deep)).chain([(f64::NEG_INFINITY, lo + deep), (hi - deep, f64::INFINITY)]).collect());
         for x in &list {
             pieces.extend((x.make)(add(*from, *u, x.at), *u));
+        }
+    }
+
+    // ---- saddles, on the pipes, which are not cut for them ----
+    if !saddles.is_empty() {
+        let turns = angles(i, "saddle_turns", "saddle_turn", saddles.len())?;
+        let own = if glued.is_some() { "glued_saddle" } else { "saddle_size" };
+        // As large as half the pipe, if none is chosen.
+        let half = all.iter().filter_map(|s| Pipe::of(s.dn, standard)).filter(|b| b.od() <= pipe.od() * 0.57).last();
+        let branch = sized(text(i, own), standard).or(half).ok_or(format!("There is no branch that small for a saddle clamp on {}.", pipe.label()))?;
+        if !parts::saddle::fits(&pipe, &branch) {
+            return Err(format!("A saddle clamp on {} cannot have a branch of {}. Choose a smaller one, or a tee.", pipe.label(), branch.label()));
+        }
+        let part = parts::saddle::saddle(&pipe, &branch);
+        for (n, at) in saddles.iter().enumerate() {
+            let on = |l: &(V, V, f64)| {
+                let t = dot(sub(*at, l.0), l.1).clamp(0.0, l.2);
+                (t, dist(add(l.0, l.1, t), *at))
+            };
+            let Some((k, (t, _))) = legs.iter().map(on).enumerate().min_by(|a, b| a.1.1.total_cmp(&b.1.1)) else { continue };
+            // The nearest place with room, beside the others.
+            let w = part.length / 2.0;
+            let free = |x: f64| taken[k].iter().all(|(a, b)| x + w <= a + 1e-6 || x - w >= b - 1e-6);
+            let place = std::iter::once(t).chain(taken[k].iter().flat_map(|(a, b)| [a - w, b + w])).filter(|x| x.is_finite() && free(*x)).min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()));
+            let Some(x) = place else {
+                return Err(format!("Saddle clamp {} does not fit in leg {}: it needs {} mm of free pipe.", n + 1, k + 1, part.length));
+            };
+            taken[k].push((x - w, x + w));
+            pieces.push(Placed::new(format!("saddle{}", n + 1), part.clone(), add(legs[k].0, legs[k].1, x - w), legs[k].1, side(legs[k].1, turns[n])));
+        }
+    }
+    // Its own color, on the pipes and what joins them.
+    if let Some(c) = rgb(&i["color"]).filter(|_| i["paint"] == true) {
+        for p in &mut pieces {
+            if ["pipe", "elbow", "tee", "coupling", "start", "end"].iter().any(|t| p.tag.starts_with(t)) && !p.tag.ends_with("bolts") {
+                p.part.steps.push(parts::color(c));
+            }
         }
     }
     if !small.is_empty() {
@@ -607,7 +675,7 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
             notes.push(format!("The port at the {which} is {}{}", p.label(), if reduce { ": a reducer was added" } else { "" }));
         }
     }
-    let data = json!({"path": path, "solution": i["solution"], "valves": valve_marks, "tees": tee_marks});
+    let data = json!({"path": path, "solution": i["solution"], "valves": valve_marks, "tees": tee_marks, "saddles": saddle_marks});
     Ok(Route { pipe, pieces, way, notes, data })
 }
 
