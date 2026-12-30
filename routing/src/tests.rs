@@ -477,3 +477,83 @@ fn a_route_has_its_color() {
     let r = red(&i);
     assert!(r.iter().any(|t| t == "elbow1") && r.iter().filter(|t| t.starts_with("pipe")).count() == 3 && !r.iter().any(|t| t.starts_with("valve")), "{r:?}");
 }
+
+/// Every pipe of a drain that lies falls by the slope, from the start on.
+fn falls(r: &Route, slope: f64) {
+    let pipes: Vec<(V, V)> = r.pieces.iter().filter(|p| p.cut.is_some()).map(|p| (p.at, add(p.at, p.u, p.cut.unwrap().0))).collect();
+    let lying: Vec<_> = pipes.iter().filter(|(a, b)| (b[0] - a[0]).hypot(b[2] - a[2]) > 1.0).collect();
+    assert!(!lying.is_empty());
+    for (a, b) in lying {
+        let s = (a[1] - b[1]) / (b[0] - a[0]).hypot(b[2] - a[2]);
+        assert!((s - slope).abs() < 1e-4, "{s} for {slope}: {a:?} {b:?}");
+    }
+}
+
+#[test]
+fn a_drain_falls_along_the_way() {
+    for percent in [0.5, 1.0, 2.0, 3.0] {
+        let s = percent / 100.0;
+        // Drawn on the level: down, a corner, then 45° aside. The end goes down.
+        let drawn = json!({"points": [free([0.0, 1500.0, 0.0]), free([0.0; 3]), free([4000.0, 0.0, 0.0]), free([4000.0, 0.0, 3000.0]), free([6000.0, 0.0, 5000.0])], "standard": "PVC-U, PN10", "glued_size": "d110", "auto": false, "slope": percent, "tees": [free([2000.0, 0.0, 0.0])]});
+        let r = route(&drawn).unwrap();
+        falls(&r, s);
+        assert!(!r.told().contains("Warning"), "{}", r.told());
+        let elbows: Vec<&str> = r.pieces.iter().filter(|p| p.tag.starts_with("elbow")).map(|p| p.part.name.as_str()).collect();
+        assert_eq!(elbows.iter().filter(|n| n.contains("90°")).count(), 2, "{elbows:?}");
+        assert_eq!(elbows.iter().filter(|n| n.contains("45°")).count(), 1, "{elbows:?}");
+        let end = r.data["path"][4][1].as_f64().unwrap();
+        assert!((end + s * (7000.0 + 2000.0 * 2f64.sqrt())).abs() < 1e-6, "{end}");
+
+        // Auto Route between ports at the right heights: no leg that stands.
+        let to = |y: f64| json!([port([0.0; 3], [1.0, 0.0, 0.0], "d110", "pipe"), port([10000.0, y, 5000.0], [0.0, 0.0, -1.0], "d110", "pipe")]);
+        let auto = |y: f64| route(&json!({"points": to(y), "standard": "PVC-U, PN10", "auto": true, "slope": percent}));
+        let r = auto(-15000.0 * s).unwrap();
+        falls(&r, s);
+        assert_eq!(r.pieces.iter().filter(|p| p.tag.starts_with("elbow")).count(), 1, "{}", r.told());
+        // Lower than the slope alone goes: a drop makes up for it, and the
+        // end is met.
+        let r = auto(-15000.0 * s - 800.0).unwrap();
+        falls(&r, s);
+        let p = r.data["path"].as_array().unwrap();
+        assert!((p[p.len() - 1][1].as_f64().unwrap() + 15000.0 * s + 800.0).abs() < 1e-6 && !r.told().contains("Warning"), "{}", r.told());
+    }
+    // An end on a port that is too high, and nothing that stands: told.
+    let i = json!({"points": [free([0.0; 3]), port([10000.0, 0.0, 0.0], [-1.0, 0.0, 0.0], "d110", "pipe")], "standard": "PVC-U, PN10", "auto": false, "slope": 1});
+    assert!(route(&i).err().unwrap().contains("100 mm lower"));
+}
+
+#[test]
+fn a_saddle_of_an_unknown_size_is_told() {
+    let line = |size: &str| route(&json!({"points": [free([0.0; 3]), free([3000.0, 0.0, 0.0])], "standard": "PVC-U, PN10", "glued_size": "d63", "auto": false, "saddles": [free([1000.0, 0.0, 0.0])], "glued_saddle": size}));
+    assert!(line("d25").err().unwrap().contains("d25"));
+    assert!(line("d32").is_ok() && line("Automatic").is_ok());
+}
+
+/// The joints of a header give way to the clamps on it.
+#[test]
+fn no_joint_under_a_saddle() {
+    let at: Vec<f64> = (0..28).map(|k| 665.0 + 1800.0 * k as f64).collect();
+    let i = json!({"points": [free([0.0; 3]), free([52000.0, 0.0, 0.0])], "standard": "PVC-U, PN10", "glued_size": "d63", "auto": false, "stock": 6000,
+        "tees": [free([23000.0, 0.0, 0.0])], "saddles": at.iter().map(|x| free([*x, 0.0, 0.0])).collect::<Vec<_>>(), "glued_saddle": "d32"});
+    let r = route(&i).unwrap();
+    stops_meet(&r);
+    let span = |tag: &str, more: f64| -> Vec<(f64, f64)> { r.pieces.iter().filter(|p| p.tag.starts_with(tag)).map(|p| (p.at[0] - more, p.at[0] + p.part.length + more)).collect() };
+    let (clamps, joints) = (span("saddle", 0.0), span("coupling", 30.0));
+    assert!(clamps.len() == 28 && joints.len() >= 7);
+    for (c, x) in clamps.iter().zip(&at) {
+        assert!(((c.0 + c.1) / 2.0 - x).abs() < 1e-6, "the clamp at {x} was moved to {c:?}");
+        assert!(joints.iter().all(|j| c.1 <= j.0 || c.0 >= j.1), "{c:?} on {joints:?}");
+    }
+    assert!(cut(&r).iter().all(|c| *c > 76.0 && *c <= 6000.0) && !r.told().contains("Warning"), "{:?} {}", cut(&r), r.told());
+}
+
+#[test]
+fn a_flange_stays_square_to_its_port_on_a_slope() {
+    let ends = json!([port([0.0, 2546.0, 0.0], [1.0, 0.0, 0.0], "DN100", "flange"), port([9000.0, 517.0, 5000.0], [1.0, 0.0, 0.0], "DN100", "flange")]);
+    let line = |slope: f64| route(&json!({"points": ends, "standard": "PVC-U, PN10", "glued_size": "d110", "auto": true, "bolts": true, "slope": slope})).unwrap();
+    let r = line(2.0);
+    falls(&r, 0.02);
+    let end: Vec<&Placed> = r.pieces.iter().filter(|p| ["start", "end"].iter().any(|t| p.tag.starts_with(t))).collect();
+    assert!(end.len() >= 4 && end.iter().all(|p| (p.u[0].abs() - 1.0).abs() < 1e-9), "{:?}", end.iter().map(|p| (&p.tag, p.u)).collect::<Vec<_>>());
+    assert!(!r.told().contains("Warning"), "{}", r.told());
+}

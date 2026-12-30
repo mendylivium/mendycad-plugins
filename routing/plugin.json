@@ -65,6 +65,16 @@
           "about": "At least this much from a port to the middle of the first elbow. 0: as short as the elbow allows."
         },
         {
+          "id": "slope",
+          "label": "Slope",
+          "default": 0,
+          "min": -20,
+          "max": 20,
+          "step": 0.5,
+          "unit": "%",
+          "about": "For drainage: level pipes fall by this much along the way, from the start to the end; below 0 they rise. An end in the open goes down with them. One on a port stays, and a pipe that stands makes up for it."
+        },
+        {
           "id": "least",
           "label": "Shortest pipe",
           "default": 50,

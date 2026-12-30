@@ -68,6 +68,54 @@ pub fn corners(path: &[V]) -> Option<Vec<V>> {
     (out.len() > 1).then_some(out)
 }
 
+/// How far from its angle a glued elbow can still be put together, in
+/// degrees: the sockets give a little. Enough for a drop out of a pipe that
+/// falls by 3 %.
+pub const GIVES: f64 = 2.0;
+
+/// The glued elbow, of 45° or 90°, for a turn by this much.
+pub fn sold(angle: f64) -> Option<f64> {
+    [45.0, 90.0].into_iter().find(|a| (angle - a).abs() <= GIVES)
+}
+
+/// How far a way goes on the level.
+fn level(a: V, b: V) -> f64 {
+    let d = sub(b, a);
+    d[0].hypot(d[2])
+}
+
+/// How much a square way through these points falls, by `slope` in mm for
+/// each mm on the level.
+pub fn fall(points: &[V], slope: f64) -> f64 {
+    points.windows(2).map(|w| sub(w[1], w[0])).map(|d| d[0].abs() + d[2].abs()).sum::<f64>() * slope
+}
+
+/// A way with its level legs falling by `slope`. The others stay as they are.
+/// With the height of its end `held`, the last leg that stands makes up for
+/// the fall. If none does, or it would turn over, the error is how much lower
+/// the end would have to be.
+pub fn falling(path: &[V], slope: f64, held: Option<f64>) -> Result<Vec<V>, f64> {
+    let mut down = vec![0.0];
+    for w in path.windows(2) {
+        let l = if (w[1][1] - w[0][1]).abs() < 1e-6 { level(w[0], w[1]) } else { 0.0 };
+        down.push(down[down.len() - 1] + l * slope);
+    }
+    let end = path.len() - 1;
+    let mut out: Vec<V> = path.iter().zip(&down).map(|(p, d)| [p[0], p[1] - d, p[2]]).collect();
+    let Some(rest) = held.map(|y| y - out[end][1]).filter(|r| r.abs() > 1e-6) else { return Ok(out) };
+    if let Some(k) = (0..end).rev().find(|k| level(path[*k], path[k + 1]) < 1e-6) {
+        out[k + 1..].iter_mut().for_each(|p| p[1] += rest);
+        let same = (out[k + 1][1] - out[k][1]) * (path[k + 1][1] - path[k][1]) > 0.0;
+        return if same { Ok(out) } else { Err(rest) };
+    }
+    // Rounded values: a millimetre is shared out.
+    if rest.abs() > 1.0 || down[end].abs() < 1e-6 {
+        return Err(rest);
+    }
+    out.iter_mut().zip(&down).for_each(|(p, d)| p[1] += rest * d / down[end]);
+    Ok(out)
+}
+
 /// How much of a leg an elbow takes: that of a radius, or a fitting whose
 /// length to the stop is told for 90° and for 45°.
 #[derive(Clone, Copy, Debug)]
@@ -86,7 +134,11 @@ impl From<f64> for Bend {
 impl Bend {
     fn takes(&self, angle: f64) -> f64 {
         match self.half {
-            Some(h) if (angle.to_degrees() - 45.0).abs() < 0.1 => h,
+            Some(h) => match sold(angle.to_degrees()) {
+                Some(a) if a < 60.0 => h,
+                Some(_) => self.square,
+                None => self.square * (angle / 2.0).tan(),
+            },
             _ => self.square * (angle / 2.0).tan(),
         }
     }
