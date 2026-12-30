@@ -12,7 +12,7 @@ fn free(at: V) -> Value {
 /// line meet, but for the two of the route.
 fn joined(r: &Route) {
     let mut ends: Vec<V> = vec![];
-    for p in &r.pieces {
+    for p in r.pieces.iter().filter(|p| !p.tag.ends_with("bolts")) {
         let l = p.part.length;
         if p.tag.starts_with("elbow") {
             // Its corner's two sides.
@@ -41,6 +41,11 @@ fn between_two_flanged_ports() {
     joined(&r);
     let tags: Vec<&str> = r.pieces.iter().map(|p| p.tag.as_str()).collect();
     assert!(tags.contains(&"start1") && tags.contains(&"end1") && tags.contains(&"elbow1"), "{tags:?}");
+    // Bolted at both, unless it is not wanted.
+    assert!(tags.contains(&"startbolts") && tags.contains(&"endbolts"), "{tags:?}");
+    let mut j = i.clone();
+    j["bolts"] = json!(false);
+    assert!(!route(&j).unwrap().pieces.iter().any(|p| p.tag.ends_with("bolts")));
     // The first flange lies on the port, facing it.
     let f = &r.pieces[0];
     assert_eq!((f.at, f.u), ([0.0, 200.0, 0.0], UP));
@@ -101,7 +106,7 @@ fn ports_of_other_sizes_get_reducers() {
     let i = json!({"points": [port([0.0; 3], [1.0, 0.0, 0.0], "DN80", "flange"), port([1500.0, 0.0, 0.0], [-1.0, 0.0, 0.0], "DN40", "pipe")], "size": "DN50", "auto": true});
     let r = route(&i).unwrap();
     joined(&r);
-    let names: Vec<&str> = r.pieces.iter().map(|p| p.part.name.as_str()).collect();
+    let names: Vec<&str> = r.pieces.iter().filter(|p| !p.tag.ends_with("bolts")).map(|p| p.part.name.as_str()).collect();
     assert!(names[0].contains("DN80") && names[1].starts_with("Reducer DN80") && names[2].starts_with("Reducer DN50"), "{names:?}");
     // The large end of the second is toward the pipe.
     let last = r.pieces.iter().find(|p| p.tag == "end1").unwrap();

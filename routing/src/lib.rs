@@ -183,6 +183,7 @@ pub fn route(i: &Value) -> Result<Route, String> {
         return Err("The stock length is too short: 100 mm or more, or 0 for pipes in one piece.".into());
     }
     let reduce = i["reducers"].as_bool().unwrap_or(true);
+    let bolted = i["bolts"].as_bool().unwrap_or(true);
     let (first, last) = (&points[0], &points[points.len() - 1]);
     let kinds = [flange_kind(text(i, "start"), first.flanged), flange_kind(text(i, "end"), last.flanged)];
     let ends = [end_pieces(first, false, kinds[0], &pipe, reduce), end_pieces(last, true, kinds[1], &pipe, reduce)];
@@ -221,6 +222,12 @@ pub fn route(i: &Value) -> Result<Route, String> {
             let (at, u) = if *turned { (add(at, u, from + part.length), u.map(|x| -x)) } else { (add(at, u, *from), u) };
             pieces.push(Placed::new(tag, part.clone(), at, u, side(u, 0.0)));
         }
+        // Bolted to the port's own flange.
+        let spot = [first, last][e];
+        if bolted && spot.port && spot.flanged && kinds[e].is_some() {
+            let own = size_of(spot, standard).filter(|_| reduce).unwrap_or(pipe);
+            pieces.push(Placed::new(if e == 0 { "startbolts" } else { "endbolts" }, parts::bolts(&own), at, u, side(u, 0.0)));
+        }
     }
     for n in 1..path.len() - 1 {
         let (u, v) = (legs[n - 1].1, legs[n].1);
@@ -254,13 +261,19 @@ pub fn route(i: &Value) -> Result<Route, String> {
         v.ports.clear();
         f.ports.clear();
         let (half, neck) = (v.length / 2.0, f.length);
+        let joint = parts::bolts(&pipe);
         let make = move |at: V, u: V| {
-            let back = u.map(|x| -x);
-            vec![
-                Placed::new(format!("valve{}", n + 1), v.clone(), add(at, u, -half), u, side(u, angle)),
-                Placed::new(format!("valve{}in", n + 1), f.clone(), add(at, u, -half), back, side(back, 0.0)),
-                Placed::new(format!("valve{}out", n + 1), f.clone(), add(at, u, half), u, side(u, 0.0)),
-            ]
+            // Turned with the valve, so that their holes meet.
+            let (back, up) = (u.map(|x| -x), side(u, angle));
+            let mut all = vec![
+                Placed::new(format!("valve{}", n + 1), v.clone(), add(at, u, -half), u, up),
+                Placed::new(format!("valve{}in", n + 1), f.clone(), add(at, u, -half), back, up),
+                Placed::new(format!("valve{}out", n + 1), f.clone(), add(at, u, half), u, up),
+            ];
+            for (end, by) in [("in", -half), ("out", half)].iter().filter(|_| bolted) {
+                all.push(Placed::new(format!("valve{}{end}bolts", n + 1), joint.clone(), add(at, u, *by), u, up));
+            }
+            all
         };
         put(s.at, half + neck, format!("Valve {}", n + 1), Box::new(make));
     }
@@ -370,14 +383,21 @@ pub fn fitting(i: &Value) -> Result<(Vec<Placed>, String), String> {
     let mut out: Vec<Placed> = vec![];
     let mut p = at.at;
     // One side of a joint has the flange already, when it is a flange port.
-    let neck = |tag: &str, p: V, u: V, keep: &str| {
+    let bolted = i["bolts"].as_bool().unwrap_or(true);
+    let joint = |out: &mut Vec<Placed>, tag: &str, p: V, deg: f64| {
+        if bolted {
+            out.push(Placed::new(tag, parts::bolts(&pipe), p, u, side(u, deg)));
+        }
+    };
+    let neck = |tag: &str, p: V, along: V, keep: &str, deg: f64| {
         let mut f = parts::flange(&pipe, Kind::WeldNeck);
         f.ports.retain(|q| q.name == keep);
-        Placed::new(tag, f, p, u, side(u, turn))
+        Placed::new(tag, f, p, along, side(u, deg))
     };
     let flange_first = |out: &mut Vec<Placed>, p: &mut V| {
         if at.flanged {
-            out.push(neck("flange", *p, u, ""));
+            out.push(neck("flange", *p, u, "", 0.0));
+            joint(out, "bolts", *p, 0.0);
             *p = add(*p, u, pipe.flange().neck);
         }
     };
@@ -391,8 +411,11 @@ pub fn fitting(i: &Value) -> Result<(Vec<Placed>, String), String> {
                 f.ports.retain(|q| q.name == "pipe");
                 if !at.flanged && at.port {
                     // Something to bolt it to.
-                    out.push(neck("flange", add(p, u, pipe.flange().neck), back, ""));
+                    out.push(neck("flange", add(p, u, pipe.flange().neck), back, "", turn));
                     p = add(p, u, pipe.flange().neck);
+                }
+                if at.port {
+                    joint(&mut out, "bolts", p, turn);
                 }
                 out.push(main(f, p, u));
             } else {
@@ -404,15 +427,19 @@ pub fn fitting(i: &Value) -> Result<(Vec<Placed>, String), String> {
             let kind = if k.starts_with("Ball") { Valve::Ball } else if k.starts_with("Check") { Valve::Check } else { Valve::Gate };
             if !at.flanged && at.port {
                 p = add(p, u, pipe.flange().neck);
-                out.push(neck("flange", p, back, ""));
+                out.push(neck("flange", p, back, "", turn));
             }
             let mut v = parts::valve(&pipe, kind);
             let l = v.length;
             let companion = i["companion"].as_bool().unwrap_or(true);
             v.ports.retain(|q| if q.name == "in" { !at.port } else { !companion });
             out.push(main(v, p, u));
+            if at.port {
+                joint(&mut out, "bolts", p, turn);
+            }
             if companion {
-                out.push(neck("companion", add(p, u, l), u, "pipe"));
+                joint(&mut out, "companionbolts", add(p, u, l), turn);
+                out.push(neck("companion", add(p, u, l), u, "pipe", turn));
             }
         }
         "Tee" => {

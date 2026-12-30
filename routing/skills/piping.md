@@ -29,6 +29,8 @@ exact coordinates of the ports, so that the route is connected to them. That is 
 - **size** "As the port" takes the size of the port. A port of another size gets a reducer.
 - **valves** and **tees** are points on the pipes; the pipe is cut for them. A tee has a port named
   `branch`: start the next route there. `branch_turn` turns it round the pipe, from up.
+- **bolts** (on): a set of bolts, washers and nuts at each joint of two flanges, one component for
+  each joint, named by its size and count for the bill of materials.
 - **stock** 6000 splits longer pipes; **gap** leaves room for the weld root.
 
 A route follows the components its points are on. Do not move its pipes: change the route, with

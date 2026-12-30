@@ -167,6 +167,13 @@
           ]
         },
         {
+          "id": "bolts",
+          "label": "Bolts and nuts",
+          "kind": "bool",
+          "default": true,
+          "about": "A set of bolts at each joint of two flanges, with washers and nuts."
+        },
+        {
           "id": "g_line",
           "kind": "group",
           "label": "Valves and Tees",
@@ -362,6 +369,13 @@
             ]
           },
           "about": "With it a pipe can go on from the valve."
+        },
+        {
+          "id": "bolts",
+          "label": "Bolts and nuts",
+          "kind": "bool",
+          "default": true,
+          "about": "A set of bolts at each joint of two flanges, with washers and nuts."
         },
         {
           "id": "turn",
