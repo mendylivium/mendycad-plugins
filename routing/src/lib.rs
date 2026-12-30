@@ -1,0 +1,589 @@
+//! Routing: pipes with elbows, flanges, valves and tees between the ports
+//! of an assembly, as features that follow what they are connected to.
+//!
+//! `answer` is the whole of it: Mendy's request in, the answer out.
+
+pub mod parts;
+pub mod path;
+pub mod sizes;
+
+use parts::{Kind, Part, Placed, Valve, round, side};
+use path::{V, add, cuts, dist, dot, sub, unit};
+use serde_json::{Value, json};
+use sizes::{Pipe, SIZES, Standard};
+
+pub fn answer(request: &Value, ask: &mut dyn FnMut(Value) -> Value) -> Value {
+    let i = &request["inputs"];
+    let done = match request["command"].as_str().unwrap_or_default() {
+        "route" => route(i).map(|r| edit(&r.pieces, r.told())),
+        "fitting" => fitting(i).map(|(p, told)| edit(&p, told)),
+        "equipment" => equipment(request),
+        "check" => check(request, ask),
+        "cutlist" => cut_list(request),
+        "list" => Ok(panel(request)),
+        c => Err(format!("There is no command {c}.")),
+    };
+    done.unwrap_or_else(|e| json!({ "error": e }))
+}
+
+fn edit(pieces: &[Placed], told: String) -> Value {
+    json!({"ok": true, "message": told, "edit": {"steps": pieces.iter().map(Placed::step).collect::<Vec<_>>()}})
+}
+
+fn vector(v: &Value) -> Option<V> {
+    let a = v.as_array().filter(|a| a.len() == 3)?;
+    Some([a[0].as_f64()?, a[1].as_f64()?, a[2].as_f64()?])
+}
+
+/// A point picked: where, which way out, and the port it is on.
+#[derive(Clone, Debug)]
+struct Spot {
+    at: V,
+    out: Option<V>,
+    size: Option<String>,
+    flanged: bool,
+    port: bool,
+    /// How far a pipe goes into the port.
+    depth: f64,
+    diameter: Option<f64>,
+}
+
+fn spots(v: &Value) -> Vec<Spot> {
+    let one = |p: &Value| {
+        let port = &p["port"];
+        Some(Spot {
+            at: vector(&p["point"])?,
+            out: vector(&p["direction"]).and_then(unit),
+            size: port["size"].as_str().filter(|s| !s.is_empty()).map(String::from),
+            flanged: port["kind"] == "flange",
+            port: port.is_object(),
+            depth: port["depth"].as_f64().unwrap_or(0.0).max(0.0),
+            diameter: p["radius"].as_f64().map(|r| 2.0 * r),
+        })
+    };
+    v.as_array().map(|a| a.iter().filter_map(one).collect()).unwrap_or_default()
+}
+
+fn text<'a>(i: &'a Value, id: &str) -> &'a str {
+    i[id].as_str().unwrap_or_default()
+}
+
+fn standard(i: &Value) -> Standard {
+    match text(i, "standard") {
+        s if s.contains("80") => Standard::Asme(80),
+        s if s.contains("ASME") => Standard::Asme(40),
+        _ => Standard::Iso,
+    }
+}
+
+/// "DN50 (2 in)" and "DN50" are one.
+fn sized(name: &str, standard: Standard) -> Option<Pipe> {
+    Pipe::of(name, standard).or_else(|| Pipe::of(name.split(" (").next()?, standard))
+}
+
+/// The size of a port, or of the round edge that was picked instead.
+fn size_of(s: &Spot, standard: Standard) -> Option<Pipe> {
+    let near = |d: f64| SIZES.iter().map(|s| Pipe { size: s, standard }).find(|p| (p.od() - d).abs() < 0.7 || (p.bore() - d).abs() < 0.7);
+    s.size.as_deref().and_then(|n| sized(n, standard)).or_else(|| s.diameter.and_then(near))
+}
+
+fn flange_kind(name: &str, flanged: bool) -> Option<Kind> {
+    match name {
+        n if n.starts_with("Weld") => Some(Kind::WeldNeck),
+        n if n.starts_with("Slip") => Some(Kind::SlipOn),
+        "None" => None,
+        _ => flanged.then_some(Kind::WeldNeck),
+    }
+}
+
+pub struct Route {
+    pub pipe: Pipe,
+    pub pieces: Vec<Placed>,
+    /// Which way of how many was taken.
+    pub way: Option<(usize, usize)>,
+    pub notes: Vec<String>,
+}
+
+impl Route {
+    pub fn length(&self) -> f64 {
+        self.pieces.iter().filter_map(|p| p.cut).map(|c| c.0).sum()
+    }
+
+    fn told(&self) -> String {
+        let elbows = self.pieces.iter().filter(|p| p.tag.starts_with("elbow")).count();
+        let mut t = format!("{} mm of {}, {elbows} elbow{}", round((self.length() * 10.0).round() / 10.0), self.pipe.full(), if elbows == 1 { "" } else { "s" });
+        if let Some((k, n)) = self.way.filter(|w| w.1 > 1) {
+            t += &format!(". Solution {k} of {n}");
+        }
+        for n in &self.notes {
+            t += &format!(". {n}");
+        }
+        t
+    }
+}
+
+/// What stands at an end of the route, from the point inwards: a flange,
+/// and a reducer when the port is of another size.
+fn end_pieces(spot: &Spot, last: bool, kind: Option<Kind>, pipe: &Pipe, reduce: bool) -> (Vec<(Part, bool, f64)>, f64) {
+    let own = size_of(spot, pipe.standard).filter(|p| reduce && p.size.dn != pipe.size.dn).unwrap_or(*pipe);
+    let mut out = vec![];
+    let mut at = if kind.is_none() { -spot.depth } else { 0.0 };
+    if let Some(k) = kind {
+        let mut f = parts::flange(&own, k);
+        // The inner end is welded to the pipe; the face is free or bolted.
+        f.ports.retain(|p| p.name == "face" && !spot.port);
+        let l = f.length;
+        out.push((f, false, at));
+        at += l;
+    }
+    if own.size.dn != pipe.size.dn {
+        let (large, small) = if own.od() > pipe.od() { (own, *pipe) } else { (*pipe, own) };
+        let mut r = parts::reducer(&large, &small);
+        r.ports.clear();
+        let l = r.length;
+        // Its large end is at the origin.
+        out.push((r, own.od() < pipe.od(), at));
+        at += l;
+    }
+    for (p, ..) in &mut out {
+        for q in &mut p.ports {
+            q.name = if last { "end" } else { "start" };
+        }
+    }
+    (out, at)
+}
+
+/// Something in the line of a leg: how much of it on each side it takes.
+struct Inline {
+    at: f64,
+    half: f64,
+    what: String,
+    make: Box<dyn Fn(V, V) -> Vec<Placed>>,
+}
+
+pub fn route(i: &Value) -> Result<Route, String> {
+    let standard = standard(i);
+    let points = spots(&i["points"]);
+    if points.len() < 2 {
+        return Err("Pick two points or more: the port the route starts at, and the one it goes to.".into());
+    }
+    let pipe = sized(text(i, "size"), standard)
+        .or_else(|| points.first().and_then(|s| size_of(s, standard)))
+        .or_else(|| points.last().and_then(|s| size_of(s, standard)))
+        .or_else(|| sized("DN50", standard))
+        .ok_or("This size is not known.")?;
+    let radius = match text(i, "bend") {
+        b if b.starts_with("Short") => pipe.size.short,
+        b if b.starts_with("Custom") => i["radius"].as_f64().unwrap_or(0.0).max(pipe.od() / 2.0 + 0.5),
+        _ => pipe.size.long,
+    };
+    let gap = i["gap"].as_f64().unwrap_or(0.0).max(0.0);
+    let stock = i["stock"].as_f64().unwrap_or(0.0).max(0.0);
+    if stock > 0.0 && stock < 100.0 {
+        return Err("The stock length is too short: 100 mm or more, or 0 for pipes in one piece.".into());
+    }
+    let reduce = i["reducers"].as_bool().unwrap_or(true);
+    let (first, last) = (&points[0], &points[points.len() - 1]);
+    let kinds = [flange_kind(text(i, "start"), first.flanged), flange_kind(text(i, "end"), last.flanged)];
+    let ends = [end_pieces(first, false, kinds[0], &pipe, reduce), end_pieces(last, true, kinds[1], &pipe, reduce)];
+    let takes = [ends[0].1, ends[1].1];
+
+    // ---- the way it goes ----
+    let out = [first.out.filter(|_| first.port || first.diameter.is_some()), last.out.filter(|_| last.port || last.diameter.is_some())];
+    let stub = i["stub"].as_f64().unwrap_or(0.0).max(0.0);
+    let ask = path::Ask { points: points.iter().map(|p| p.at).collect(), out, od: pipe.od(), radius, ends: takes, stub };
+    let mut way = None;
+    let path = if i["auto"].as_bool().unwrap_or(true) {
+        let all = path::ways(&ask);
+        if all.is_empty() {
+            return Err(format!("There is no room for a route between these points with elbows of radius {radius} mm. Move them apart, or use short elbows or a smaller size."));
+        }
+        let k = (i["solution"].as_f64().unwrap_or(1.0).max(1.0) as usize - 1) % all.len();
+        way = Some((k + 1, all.len()));
+        all[k].clone()
+    } else {
+        drawn(&ask)?
+    };
+    if let Some(k) = path::short(&path, radius, takes) {
+        let need = cuts(&path, radius);
+        let need = need[k] + need[k + 1] + if k == 0 { takes[0] } else { 0.0 } + if k + 2 == path.len() { takes[1] } else { 0.0 };
+        return Err(format!("Leg {} is {} mm long, but its elbows and flanges need {} mm. Move the point, or use short elbows.", k + 1, dist(path[k], path[k + 1]).round(), need.ceil()));
+    }
+    let cut = cuts(&path, radius);
+    let legs: Vec<(V, V, f64)> = path.windows(2).filter_map(|w| Some((w[0], unit(sub(w[1], w[0]))?, dist(w[0], w[1])))).collect();
+
+    // ---- the ends and the elbows ----
+    let mut pieces: Vec<Placed> = vec![];
+    for (e, (list, _)) in ends.iter().enumerate() {
+        let (at, u) = if e == 0 { (path[0], legs[0].1) } else { (path[path.len() - 1], legs[legs.len() - 1].1.map(|x| -x)) };
+        for (n, (part, turned, from)) in list.iter().enumerate() {
+            let tag = format!("{}{}", if e == 0 { "start" } else { "end" }, n + 1);
+            let (at, u) = if *turned { (add(at, u, from + part.length), u.map(|x| -x)) } else { (add(at, u, *from), u) };
+            pieces.push(Placed::new(tag, part.clone(), at, u, side(u, 0.0)));
+        }
+    }
+    for n in 1..path.len() - 1 {
+        let (u, v) = (legs[n - 1].1, legs[n].1);
+        let c = dot(u, v).clamp(-1.0, 1.0);
+        let mut e = parts::elbow(&pipe, radius, (c.acos().to_degrees() * 1e4).round() / 1e4);
+        e.ports.clear();
+        let toward = unit(add(v, u, -c)).ok_or("Two legs of the path are in one line.")?;
+        pieces.push(Placed::new(format!("elbow{n}"), e, add(path[n], u, -cut[n]), u, toward));
+    }
+
+    // ---- valves and tees, on the nearest leg ----
+    let mut inline: Vec<Vec<Inline>> = legs.iter().map(|_| vec![]).collect();
+    let mut put = |at: V, half: f64, what: String, make: Box<dyn Fn(V, V) -> Vec<Placed>>| {
+        let on = |l: &(V, V, f64)| {
+            let t = dot(sub(at, l.0), l.1).clamp(0.0, l.2);
+            (t, dist(add(l.0, l.1, t), at))
+        };
+        let near = legs.iter().map(on).enumerate().min_by(|a, b| a.1.1.total_cmp(&b.1.1));
+        if let Some((k, (t, _))) = near {
+            inline[k].push(Inline { at: t, half, what, make });
+        }
+    };
+    let kind = match text(i, "valve_type") {
+        t if t.starts_with("Ball") => Valve::Ball,
+        t if t.starts_with("Check") => Valve::Check,
+        _ => Valve::Gate,
+    };
+    let angle = i["valve_turn"].as_f64().unwrap_or(0.0);
+    for (n, s) in spots(&i["valves"]).into_iter().enumerate() {
+        let (mut v, mut f) = (parts::valve(&pipe, kind), parts::flange(&pipe, Kind::WeldNeck));
+        v.ports.clear();
+        f.ports.clear();
+        let (half, neck) = (v.length / 2.0, f.length);
+        let make = move |at: V, u: V| {
+            let back = u.map(|x| -x);
+            vec![
+                Placed::new(format!("valve{}", n + 1), v.clone(), add(at, u, -half), u, side(u, angle)),
+                Placed::new(format!("valve{}in", n + 1), f.clone(), add(at, u, -half), back, side(back, 0.0)),
+                Placed::new(format!("valve{}out", n + 1), f.clone(), add(at, u, half), u, side(u, 0.0)),
+            ]
+        };
+        put(s.at, half + neck, format!("Valve {}", n + 1), Box::new(make));
+    }
+    let angle = i["branch_turn"].as_f64().unwrap_or(0.0);
+    for (n, s) in spots(&i["tees"]).into_iter().enumerate() {
+        let mut t = parts::tee(&pipe);
+        t.ports.retain(|p| p.name == "branch");
+        let half = pipe.size.tee;
+        let make = move |at: V, u: V| vec![Placed::new(format!("tee{}", n + 1), t.clone(), add(at, u, -half), u, side(u, angle))];
+        put(s.at, half, format!("Tee {}", n + 1), Box::new(make));
+    }
+
+    // ---- the pipes between them ----
+    let mut bits = 0;
+    let end = legs.len() - 1;
+    for (k, (from, u, l)) in legs.iter().enumerate() {
+        let lo = if k == 0 { takes[0] } else { cut[k] };
+        let hi = l - if k == end { takes[1] } else { cut[k + 1] };
+        let mut list = std::mem::take(&mut inline[k]);
+        list.sort_by(|a, b| a.at.total_cmp(&b.at));
+        let need: f64 = list.iter().map(|x| 2.0 * x.half).sum();
+        if need > hi - lo + 1e-6 {
+            return Err(format!("{} does not fit in leg {}: {} mm are needed between its elbows, and there are {} mm.", list[0].what, k + 1, need.ceil(), (hi - lo).floor()));
+        }
+        // Moved along the leg as far as they need to fit side by side.
+        let mut from_here = lo;
+        for x in &mut list {
+            x.at = x.at.max(from_here + x.half);
+            from_here = x.at + x.half;
+        }
+        let mut upto = hi;
+        for x in list.iter_mut().rev() {
+            x.at = x.at.min(upto - x.half);
+            upto = x.at - x.half;
+        }
+        // An end that nothing is welded to has no gap; a slip-on flange neither.
+        let bare = |e: usize| ends[e].0.is_empty() || (ends[e].0.len() == 1 && kinds[e] == Some(Kind::SlipOn));
+        let mut at = lo;
+        let mut before = if k == 0 && bare(0) { 0.0 } else { gap };
+        let stops: Vec<(f64, f64, f64)> = list.iter().map(|x| (x.at - x.half, x.at + x.half, gap)).chain([(hi, hi, if k == end && bare(1) { 0.0 } else { gap })]).collect();
+        for (n, (stop, next, after)) in stops.iter().enumerate() {
+            let (mut a, b) = (at + before, stop - after);
+            let mut cuts: Vec<(f64, f64)> = vec![];
+            while b - a > 0.05 {
+                let one = if stock > 0.0 { (b - a).min(stock) } else { b - a };
+                cuts.push((a, one));
+                a += one + gap;
+            }
+            let count = cuts.len();
+            for (m, (a, one)) in cuts.into_iter().enumerate() {
+                let one = (one * 1e3).round() / 1e3;
+                let mut p = parts::pipe(&pipe, one);
+                // A free end is where the next route can start.
+                let port = |name, z, dir| parts::Port { name, at: [0.0, 0.0, z], out: [0.0, 0.0, dir], size: pipe.label(), kind: "pipe" };
+                if k == 0 && n == 0 && m == 0 && ends[0].0.is_empty() && !first.port {
+                    p.ports.push(port("start", 0.0, -1.0));
+                }
+                if k == end && n + 1 == stops.len() && m + 1 == count && ends[1].0.is_empty() && !last.port {
+                    p.ports.push(port("end", one, 1.0));
+                }
+                bits += 1;
+                let mut placed = Placed::new(format!("pipe{bits}"), p, add(*from, *u, a), *u, side(*u, 0.0));
+                placed.cut = Some((one, parts::mass(&pipe, one)));
+                pieces.push(placed);
+            }
+            (at, before) = (*next, gap);
+        }
+        for x in &list {
+            pieces.extend((x.make)(add(*from, *u, x.at), *u));
+        }
+    }
+    let mut notes = vec![];
+    for (s, which) in [(first, "start"), (last, "end")] {
+        if let Some(p) = size_of(s, standard).filter(|p| s.port && p.size.dn != pipe.size.dn) {
+            notes.push(format!("The port at the {which} is {}{}", p.label(), if reduce { ": a reducer was added" } else { "" }));
+        }
+    }
+    Ok(Route { pipe, pieces, way, notes })
+}
+
+/// The path as it was drawn, with a straight piece out of a port that the
+/// next point is not in front of.
+fn drawn(a: &path::Ask) -> Result<Vec<V>, String> {
+    let mut p = a.points.clone();
+    let stub = |at: V, to: V, out: Option<V>, take: f64| {
+        let out = out?;
+        let straight = unit(sub(to, at)).is_some_and(|u| dot(u, out) > 1.0 - 1e-6);
+        (!straight).then(|| add(at, out, a.stub.max(take + a.radius + 0.25 * a.od)))
+    };
+    let n = p.len();
+    let (s, e) = (stub(p[0], p[1], a.out[0], a.ends[0]), stub(p[n - 1], p[n - 2], a.out[1], a.ends[1]));
+    p.splice(n - 1..n - 1, e);
+    p.splice(1..1, s);
+    path::corners(&p).ok_or("The path turns back on itself. Add a point to lead it round, or turn on Auto Route.".into())
+}
+
+/// A fitting on a port, the end of a pipe or a point, with the flange it
+/// needs to be bolted or welded there.
+pub fn fitting(i: &Value) -> Result<(Vec<Placed>, String), String> {
+    let standard = standard(i);
+    let at = spots(&i["at"]).into_iter().next().ok_or("Pick where it goes: a port, the end of a pipe or a point.")?;
+    let pipe = size_of(&at, standard).or_else(|| sized(text(i, "size"), standard)).ok_or("This size is not known.")?;
+    let turn = i["turn"].as_f64().unwrap_or(0.0);
+    let u = at.out.unwrap_or([0.0, 1.0, 0.0]);
+    let back = u.map(|x| -x);
+    let kind = text(i, "type");
+    let mut out: Vec<Placed> = vec![];
+    let mut p = at.at;
+    // One side of a joint has the flange already, when it is a flange port.
+    let neck = |tag: &str, p: V, u: V, keep: &str| {
+        let mut f = parts::flange(&pipe, Kind::WeldNeck);
+        f.ports.retain(|q| q.name == keep);
+        Placed::new(tag, f, p, u, side(u, turn))
+    };
+    let flange_first = |out: &mut Vec<Placed>, p: &mut V| {
+        if at.flanged {
+            out.push(neck("flange", *p, u, ""));
+            *p = add(*p, u, pipe.flange().neck);
+        }
+    };
+    let main = |part: Part, p: V, u: V| Placed::new("body", part, p, u, side(u, turn));
+    match kind {
+        k if k.ends_with("flange") => {
+            let kind = if k.starts_with("Weld") { Kind::WeldNeck } else if k.starts_with("Slip") { Kind::SlipOn } else { Kind::Blind };
+            let mut f = parts::flange(&pipe, kind);
+            let l = f.length;
+            if at.flanged || kind == Kind::Blind {
+                f.ports.retain(|q| q.name == "pipe");
+                if !at.flanged && at.port {
+                    // Something to bolt it to.
+                    out.push(neck("flange", add(p, u, pipe.flange().neck), back, ""));
+                    p = add(p, u, pipe.flange().neck);
+                }
+                out.push(main(f, p, u));
+            } else {
+                f.ports.retain(|q| q.name == "face");
+                out.push(main(f, add(p, u, l), back));
+            }
+        }
+        k if k.ends_with("valve") => {
+            let kind = if k.starts_with("Ball") { Valve::Ball } else if k.starts_with("Check") { Valve::Check } else { Valve::Gate };
+            if !at.flanged && at.port {
+                p = add(p, u, pipe.flange().neck);
+                out.push(neck("flange", p, back, ""));
+            }
+            let mut v = parts::valve(&pipe, kind);
+            let l = v.length;
+            let companion = i["companion"].as_bool().unwrap_or(true);
+            v.ports.retain(|q| if q.name == "in" { !at.port } else { !companion });
+            out.push(main(v, p, u));
+            if companion {
+                out.push(neck("companion", add(p, u, l), u, "pipe"));
+            }
+        }
+        "Tee" => {
+            flange_first(&mut out, &mut p);
+            let mut t = parts::tee(&pipe);
+            t.ports.retain(|q| q.name != "in" || !at.port);
+            out.push(main(t, p, u));
+        }
+        "Reducer" => {
+            flange_first(&mut out, &mut p);
+            let list = || SIZES.iter().map(|s| Pipe { size: s, standard });
+            let place = list().position(|q| q.size.dn == pipe.size.dn).unwrap_or(0);
+            let other = sized(text(i, "second"), standard).filter(|q| q.size.dn != pipe.size.dn).or_else(|| list().nth(if place > 0 { place - 1 } else { 1 })).ok_or("Choose the second size.")?;
+            if other.od() < pipe.od() {
+                let mut r = parts::reducer(&pipe, &other);
+                r.ports.retain(|q| q.name != "large" || !at.port);
+                out.push(main(r, p, u));
+            } else {
+                let mut r = parts::reducer(&other, &pipe);
+                r.ports.retain(|q| q.name != "small" || !at.port);
+                let l = r.length;
+                out.push(main(r, add(p, u, l), back));
+            }
+        }
+        k if k.starts_with("Elbow") => {
+            flange_first(&mut out, &mut p);
+            let mut e = parts::elbow(&pipe, pipe.size.long, if k.contains("45") { 45.0 } else { 90.0 });
+            e.ports.retain(|q| q.name != "in" || !at.port);
+            out.push(main(e, p, u));
+        }
+        "Cap" => {
+            flange_first(&mut out, &mut p);
+            let mut c = parts::cap(&pipe);
+            c.ports.retain(|_| !at.port);
+            out.push(main(c, p, u));
+        }
+        k => return Err(format!("There is no fitting {k}.")),
+    }
+    let told = out.iter().find(|p| p.tag == "body").map(|p| p.part.name.clone()).unwrap_or_default();
+    Ok((out, told))
+}
+
+/// A pump or a tank with ports, free to be moved and mated.
+fn equipment(request: &Value) -> Result<Value, String> {
+    let i = &request["inputs"];
+    let pipe = sized(text(i, "size"), standard(i)).ok_or("This size is not known.")?;
+    let at = spots(&i["at"]).into_iter().next().map_or([0.0; 3], |s| s.at);
+    let tank = text(i, "type").contains("tank") || text(i, "type").contains("Tank");
+    let part = if tank { parts::tank(&pipe) } else { parts::pump(&pipe) };
+    let used: Vec<&str> = request["model"]["components"].as_array().into_iter().flatten().filter_map(|c| c["tag"].as_str()).collect();
+    let tag = (1..).map(|n| format!("equipment{n}")).find(|t| !used.contains(&t.as_str())).unwrap_or_default();
+    let (u, up) = (path::turned([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], i["turn"].as_f64().unwrap_or(0.0)), [0.0, 1.0, 0.0]);
+    let placed = Placed::new(tag, part, [0.0; 3], u, path::cross(u, up));
+    let name = placed.part.name.clone();
+    let mut step = placed.step();
+    // It stands on the point.
+    step["args"]["position"] = json!(add(at, up, placed.part.length));
+    step["args"]["fixed"] = json!(false);
+    Ok(json!({"ok": true, "message": format!("{name}. Drag it, or mate it; then draw a route from its ports."), "edit": {"steps": [step]}}))
+}
+
+fn check(request: &Value, ask: &mut dyn FnMut(Value) -> Value) -> Result<Value, String> {
+    let own: Vec<(&str, &str)> = request["model"]["components"].as_array().into_iter().flatten().filter_map(|c| Some((c["name"].as_str()?, c["tag"].as_str()?))).filter(|c| !c.1.starts_with("equipment")).collect();
+    if own.is_empty() {
+        return Ok(json!({"ok": true, "message": "There are no routes in this assembly."}));
+    }
+    let said = ask(json!({"id": 1, "ask": "check_interference"}));
+    if let Some(e) = said["error"].as_str() {
+        return Err(e.into());
+    }
+    let mine = |v: &Value| v.as_str().is_some_and(|n| own.iter().any(|o| n.starts_with(o.0)));
+    let hits: Vec<String> = said["result"]["overlaps"].as_array().into_iter().flatten().filter(|o| mine(&o["a"]) || mine(&o["b"])).map(|o| format!("{} and {}: {} mm³", o["a"].as_str().unwrap_or("?"), o["b"].as_str().unwrap_or("?"), o["volume_mm3"])).collect();
+    let told = match hits.len() {
+        0 => "No pipe or fitting runs into anything.".to_string(),
+        n => format!("{n} place{} where a pipe or fitting runs into something:\n{}", if n == 1 { "" } else { "s" }, hits.iter().take(20).cloned().collect::<Vec<_>>().join("\n")),
+    };
+    Ok(json!({"ok": true, "message": told}))
+}
+
+/// What the features of the document are made of now.
+struct Made {
+    name: String,
+    pipes: Vec<(String, f64, f64)>,
+    others: Vec<String>,
+    error: Option<String>,
+}
+
+fn made(request: &Value) -> Vec<Made> {
+    let mut out = vec![];
+    for f in request["features"].as_array().into_iter().flatten().filter(|f| f["suppressed"] != true) {
+        let name = f["name"].as_str().unwrap_or_default().to_string();
+        let (pieces, error) = match f["command"].as_str() {
+            Some("route") => route(&f["inputs"]).map_or_else(|e| (vec![], Some(e)), |r| (r.pieces, None)),
+            Some("fitting") => fitting(&f["inputs"]).map_or_else(|e| (vec![], Some(e)), |r| (r.0, None)),
+            _ => continue,
+        };
+        let pipes = pieces.iter().filter_map(|p| Some((p.part.name.split(" L").next()?.to_string(), p.cut?.0, p.cut?.1))).collect();
+        let others = pieces.iter().filter(|p| p.cut.is_none()).map(|p| p.part.name.clone()).collect();
+        out.push(Made { name, pipes, others, error });
+    }
+    out
+}
+
+fn counted(names: impl Iterator<Item = String>) -> Vec<(String, usize)> {
+    let mut all = std::collections::BTreeMap::new();
+    names.for_each(|n| *all.entry(n).or_insert(0) += 1);
+    all.into_iter().collect()
+}
+
+fn tidy(x: f64, places: i32) -> f64 {
+    let k = 10f64.powi(places);
+    (x * k).round() / k
+}
+
+fn cut_list(request: &Value) -> Result<Value, String> {
+    let all = made(request);
+    if all.is_empty() {
+        return Ok(json!({"ok": true, "message": "There are no routes in this assembly."}));
+    }
+    let cell = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let mut t = String::from("Route,Item,Quantity,Cut length (mm),Mass (kg)\r\n");
+    let (mut length, mut mass) = (0.0, 0.0);
+    for m in &all {
+        // Pipes cut alike are one row.
+        let mut rows: Vec<(String, f64, f64, usize)> = vec![];
+        for (n, l, kg) in &m.pipes {
+            length += l;
+            mass += kg;
+            match rows.iter_mut().find(|r| r.0 == *n && (r.1 - l).abs() < 0.05) {
+                Some(r) => r.3 += 1,
+                None => rows.push((n.clone(), *l, *kg, 1)),
+            }
+        }
+        rows.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+        for (n, l, kg, q) in rows {
+            t += &format!("{},{},{q},{},{}\r\n", cell(&m.name), cell(&n), tidy(l, 1), tidy(kg * q as f64, 2));
+        }
+        for (n, q) in counted(m.others.iter().cloned()) {
+            t += &format!("{},{},{q},,\r\n", cell(&m.name), cell(&n));
+        }
+    }
+    t += &format!("Total pipe,,,{},{}\r\n", tidy(length, 1), tidy(mass, 2));
+    let name = "Cut List.csv";
+    // (With its mark, so that spreadsheets read the ° right.)
+    std::fs::write(std::path::Path::new(text(request, "work_dir")).join(name), format!("\u{feff}{t}")).map_err(|e| format!("The cut list could not be written: {e}"))?;
+    Ok(json!({"ok": true, "message": format!("{} mm of pipe, {} kg.", tidy(length, 1), tidy(mass, 2)), "files": [name]}))
+}
+
+fn panel(request: &Value) -> Value {
+    let mut items = vec![];
+    for (n, m) in made(request).into_iter().enumerate() {
+        items.push(json!({"kind": "heading", "text": m.name}));
+        if let Some(e) = m.error {
+            items.push(json!({"kind": "label", "text": e}));
+            continue;
+        }
+        if !m.pipes.is_empty() {
+            let mut rows: Vec<Value> = m.pipes.iter().map(|(p, l, _)| json!([p, tidy(*l, 1)])).collect();
+            rows.push(json!(["Total", tidy(m.pipes.iter().map(|p| p.1).sum(), 1)]));
+            items.push(json!({"kind": "table", "id": format!("pipes{n}"), "columns": ["Pipe", "Cut length, mm"], "rows": rows}));
+        }
+        if !m.others.is_empty() {
+            let rows: Vec<Value> = counted(m.others.into_iter()).into_iter().map(|(n, q)| json!([n, q])).collect();
+            items.push(json!({"kind": "table", "id": format!("others{n}"), "columns": ["Fitting", "Quantity"], "rows": rows}));
+        }
+    }
+    if items.is_empty() {
+        items.push(json!({"kind": "label", "text": "No routes yet. Put equipment with ports in the assembly, then Piping, Route."}));
+    }
+    json!({"ok": true, "panel": {"title": "Route List", "items": items}})
+}
+
+#[cfg(test)]
+mod tests;

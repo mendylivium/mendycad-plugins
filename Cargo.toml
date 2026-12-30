@@ -1,5 +1,5 @@
 [workspace]
-members = ["keychain-generator"]
+members = ["keychain-generator", "routing"]
 resolver = "2"
 
 [workspace.package]

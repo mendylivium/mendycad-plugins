@@ -1,0 +1,1186 @@
+{
+  "name": "Routing",
+  "version": "1.0.0",
+  "author": "Mendy CAD",
+  "icon": "icons/pipe.png",
+  "about": "Pipes with elbows, flanges, valves, tees and reducers between the ports of an assembly. A route is a feature that follows the equipment it is connected to. ISO and ASME sizes, a library of parts to drag onto ports, a cut list.",
+  "mendy": "0.21.0",
+  "min_mendy": "0.21.0",
+  "run": [
+    "routing"
+  ],
+  "commands": [
+    {
+      "id": "route",
+      "title": "Route",
+      "icon": "icons/pipe.png",
+      "feature": "Route",
+      "about": "A pipe from port to port: click the two ports. Elbows, flanges and reducers are added, and it follows when what it is connected to is moved.",
+      "edits": "assembly",
+      "ribbon": "Piping",
+      "inputs": [
+        {
+          "id": "g_path",
+          "kind": "group",
+          "label": "Path",
+          "icon": "icons/pipe.png"
+        },
+        {
+          "id": "points",
+          "label": "Path",
+          "kind": "points",
+          "path": true,
+          "min": 2,
+          "about": "Click the port the route starts at, then the one it goes to. Points between them, in the open or on faces, lead it past things. Type exact values in the list."
+        },
+        {
+          "id": "auto",
+          "label": "Auto Route",
+          "kind": "bool",
+          "default": true,
+          "about": "Finds square ways between the points, out of each port the way it faces. Off: straight from point to point."
+        },
+        {
+          "id": "solution",
+          "label": "Solution",
+          "kind": "integer",
+          "default": 1,
+          "min": 1,
+          "max": 200,
+          "show": {
+            "auto": [
+              true
+            ]
+          },
+          "about": "The ways there are, the shortest with the fewest elbows first. After the last comes the first again."
+        },
+        {
+          "id": "stub",
+          "label": "Stub length",
+          "default": 0,
+          "min": 0,
+          "max": 100000,
+          "step": 10,
+          "unit": "mm",
+          "about": "At least this much from a port to the middle of the first elbow. 0: as short as the elbow allows."
+        },
+        {
+          "id": "g_pipe",
+          "kind": "group",
+          "label": "Pipe",
+          "icon": "icons/pipe.png"
+        },
+        {
+          "id": "standard",
+          "label": "Standard",
+          "kind": "choice",
+          "options": [
+            "ISO, PN16",
+            "ASME Sch 40",
+            "ASME Sch 80"
+          ],
+          "about": "Outside diameters and walls of the pipes, and the flanges that go with them: EN 10220 with PN16, or ASME B36.10 with Class 150."
+        },
+        {
+          "id": "size",
+          "label": "Size",
+          "kind": "choice",
+          "options": [
+            "As the port",
+            "DN15 (1/2 in)",
+            "DN20 (3/4 in)",
+            "DN25 (1 in)",
+            "DN32 (1 1/4 in)",
+            "DN40 (1 1/2 in)",
+            "DN50 (2 in)",
+            "DN65 (2 1/2 in)",
+            "DN80 (3 in)",
+            "DN100 (4 in)",
+            "DN150 (6 in)",
+            "DN200 (8 in)"
+          ],
+          "about": "As the port: the size of the port at the start, or at the end; DN50 if neither has one."
+        },
+        {
+          "id": "reducers",
+          "label": "Add reducers",
+          "kind": "bool",
+          "default": true,
+          "about": "At ports of another size than the pipe."
+        },
+        {
+          "id": "g_bend",
+          "kind": "group",
+          "label": "Elbows",
+          "icon": "icons/elbow.png"
+        },
+        {
+          "id": "bend",
+          "label": "Radius",
+          "kind": "choice",
+          "options": [
+            "Long (1.5 D)",
+            "Short (1 D)",
+            "Custom"
+          ]
+        },
+        {
+          "id": "radius",
+          "label": "Custom radius",
+          "default": 150,
+          "min": 1,
+          "max": 10000,
+          "unit": "mm",
+          "show": {
+            "bend": [
+              "Custom"
+            ]
+          }
+        },
+        {
+          "id": "g_ends",
+          "kind": "group",
+          "label": "Flanges",
+          "icon": "icons/flange.png"
+        },
+        {
+          "id": "start",
+          "label": "At the start",
+          "kind": "choice",
+          "options": [
+            "As the port",
+            "None",
+            "Weld neck",
+            "Slip-on"
+          ],
+          "about": "As the port: a weld neck flange on a flanged port, none on the end of a pipe."
+        },
+        {
+          "id": "end",
+          "label": "At the end",
+          "kind": "choice",
+          "options": [
+            "As the port",
+            "None",
+            "Weld neck",
+            "Slip-on"
+          ]
+        },
+        {
+          "id": "g_line",
+          "kind": "group",
+          "label": "Valves and Tees",
+          "icon": "icons/valve.png",
+          "closed": true,
+          "about": "In the pipes of this route, which are cut for them."
+        },
+        {
+          "id": "valves",
+          "label": "Valves",
+          "kind": "points",
+          "about": "Click on the pipes of the route where valves go. Each comes with its two flanges."
+        },
+        {
+          "id": "valve_type",
+          "label": "Type",
+          "kind": "choice",
+          "options": [
+            "Gate valve",
+            "Ball valve",
+            "Check valve"
+          ]
+        },
+        {
+          "id": "valve_turn",
+          "label": "Handle angle",
+          "default": 0,
+          "min": -360,
+          "max": 360,
+          "step": 15,
+          "unit": "°",
+          "about": "Round the pipe, from up."
+        },
+        {
+          "id": "tees",
+          "label": "Tees",
+          "kind": "points",
+          "about": "Click on the pipes of the route where branches start. The branch is a port: start the next route there."
+        },
+        {
+          "id": "branch_turn",
+          "label": "Branch angle",
+          "default": 0,
+          "min": -360,
+          "max": 360,
+          "step": 15,
+          "unit": "°",
+          "about": "Round the pipe, from up."
+        },
+        {
+          "id": "g_shop",
+          "kind": "group",
+          "label": "Fabrication",
+          "icon": "table",
+          "closed": true
+        },
+        {
+          "id": "stock",
+          "label": "Stock length",
+          "default": 0,
+          "min": 0,
+          "max": 100000,
+          "step": 500,
+          "unit": "mm",
+          "about": "Longer pipes are made of several. 0: each in one piece. Pipes are often sold in 6000 mm."
+        },
+        {
+          "id": "gap",
+          "label": "Weld gap",
+          "default": 0,
+          "min": 0,
+          "max": 20,
+          "step": 0.5,
+          "unit": "mm",
+          "about": "Left open at each weld for the root: the pipes are cut that much shorter."
+        }
+      ]
+    },
+    {
+      "id": "fitting",
+      "title": "Fitting",
+      "icon": "icons/flange.png",
+      "feature": "Fitting",
+      "about": "A flange, valve, tee, reducer, elbow or cap on a port or at the end of a pipe.",
+      "edits": "assembly",
+      "ribbon": "Piping",
+      "inputs": [
+        {
+          "id": "at",
+          "label": "Place",
+          "kind": "points",
+          "min": 1,
+          "max": 1,
+          "about": "A port, the rim of a pipe or a point: the fitting goes on from there."
+        },
+        {
+          "id": "type",
+          "label": "Type",
+          "kind": "choice",
+          "style": "tiles",
+          "options": [
+            "Weld neck flange",
+            "Slip-on flange",
+            "Blind flange",
+            "Gate valve",
+            "Ball valve",
+            "Check valve",
+            "Tee",
+            "Reducer",
+            "Elbow 90°",
+            "Elbow 45°",
+            "Cap"
+          ],
+          "option_icons": {
+            "Weld neck flange": "icons/flange.png",
+            "Slip-on flange": "icons/flange.png",
+            "Blind flange": "icons/flange.png",
+            "Gate valve": "icons/valve.png",
+            "Ball valve": "icons/valve.png",
+            "Check valve": "icons/valve.png",
+            "Tee": "icons/tee.png",
+            "Reducer": "icons/reducer.png",
+            "Elbow 90°": "icons/elbow.png",
+            "Elbow 45°": "icons/elbow.png",
+            "Cap": "icons/cap.png"
+          }
+        },
+        {
+          "id": "standard",
+          "label": "Standard",
+          "kind": "choice",
+          "options": [
+            "ISO, PN16",
+            "ASME Sch 40",
+            "ASME Sch 80"
+          ],
+          "about": "Outside diameters and walls of the pipes, and the flanges that go with them: EN 10220 with PN16, or ASME B36.10 with Class 150."
+        },
+        {
+          "id": "size",
+          "label": "Size",
+          "kind": "choice",
+          "default": "DN50 (2 in)",
+          "options": [
+            "DN15 (1/2 in)",
+            "DN20 (3/4 in)",
+            "DN25 (1 in)",
+            "DN32 (1 1/4 in)",
+            "DN40 (1 1/2 in)",
+            "DN50 (2 in)",
+            "DN65 (2 1/2 in)",
+            "DN80 (3 in)",
+            "DN100 (4 in)",
+            "DN150 (6 in)",
+            "DN200 (8 in)"
+          ],
+          "about": "On a port, the port's own size is used."
+        },
+        {
+          "id": "second",
+          "label": "Second size",
+          "kind": "choice",
+          "default": "DN40 (1 1/2 in)",
+          "options": [
+            "DN15 (1/2 in)",
+            "DN20 (3/4 in)",
+            "DN25 (1 in)",
+            "DN32 (1 1/4 in)",
+            "DN40 (1 1/2 in)",
+            "DN50 (2 in)",
+            "DN65 (2 1/2 in)",
+            "DN80 (3 in)",
+            "DN100 (4 in)",
+            "DN150 (6 in)",
+            "DN200 (8 in)"
+          ],
+          "show": {
+            "type": [
+              "Reducer"
+            ]
+          }
+        },
+        {
+          "id": "companion",
+          "label": "Outlet flange",
+          "kind": "bool",
+          "default": true,
+          "show": {
+            "type": [
+              "Gate valve",
+              "Ball valve",
+              "Check valve"
+            ]
+          },
+          "about": "With it a pipe can go on from the valve."
+        },
+        {
+          "id": "turn",
+          "label": "Angle",
+          "default": 0,
+          "min": -360,
+          "max": 360,
+          "step": 15,
+          "unit": "°",
+          "about": "Round the pipe."
+        }
+      ]
+    },
+    {
+      "id": "equipment",
+      "title": "Equipment",
+      "icon": "icons/pump.png",
+      "about": "A simple pump or tank with flanged ports, to lay out a system before its real parts are there. It can be moved and mated.",
+      "edits": "assembly",
+      "ribbon": "Piping",
+      "inputs": [
+        {
+          "id": "at",
+          "label": "Place",
+          "kind": "points",
+          "max": 1,
+          "about": "Where it stands; at the origin if nothing is picked."
+        },
+        {
+          "id": "type",
+          "label": "Type",
+          "kind": "choice",
+          "style": "tiles",
+          "options": [
+            "Pump",
+            "Tank"
+          ],
+          "option_icons": {
+            "Pump": "icons/pump.png",
+            "Tank": "icons/tank.png"
+          }
+        },
+        {
+          "id": "standard",
+          "label": "Standard",
+          "kind": "choice",
+          "options": [
+            "ISO, PN16",
+            "ASME Sch 40",
+            "ASME Sch 80"
+          ],
+          "about": "Outside diameters and walls of the pipes, and the flanges that go with them: EN 10220 with PN16, or ASME B36.10 with Class 150."
+        },
+        {
+          "id": "size",
+          "label": "Port size",
+          "kind": "choice",
+          "default": "DN50 (2 in)",
+          "options": [
+            "DN15 (1/2 in)",
+            "DN20 (3/4 in)",
+            "DN25 (1 in)",
+            "DN32 (1 1/4 in)",
+            "DN40 (1 1/2 in)",
+            "DN50 (2 in)",
+            "DN65 (2 1/2 in)",
+            "DN80 (3 in)",
+            "DN100 (4 in)",
+            "DN150 (6 in)",
+            "DN200 (8 in)"
+          ]
+        },
+        {
+          "id": "turn",
+          "label": "Turned by",
+          "default": 0,
+          "min": -360,
+          "max": 360,
+          "step": 90,
+          "unit": "°",
+          "about": "Round the vertical (Y)."
+        }
+      ]
+    },
+    {
+      "id": "check",
+      "title": "Check Routes",
+      "icon": "info",
+      "asks": true,
+      "about": "Whether pipes and fittings run into other components.",
+      "edits": "assembly",
+      "ribbon": "Piping"
+    },
+    {
+      "id": "cutlist",
+      "title": "Cut List",
+      "icon": "table",
+      "about": "Writes the pipes with their cut lengths and masses, and the fittings, to a file for a spreadsheet (CSV).",
+      "edits": "assembly",
+      "ribbon": "Piping"
+    }
+  ],
+  "panels": [
+    {
+      "id": "list",
+      "title": "Route List",
+      "refresh": true,
+      "icon": "report",
+      "about": "The pipes of each route with their cut lengths, and the fittings.",
+      "edits": "assembly",
+      "ribbon": "Piping"
+    }
+  ],
+  "library": {
+    "title": "Piping Library",
+    "ribbon": "Piping",
+    "icon": "icons/fittings.png",
+    "items": [
+      {
+        "id": "weld-neck-flange-dn25",
+        "group": "Flanges",
+        "label": "Weld neck flange DN25",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Weld neck flange",
+          "size": "DN25 (1 in)"
+        }
+      },
+      {
+        "id": "weld-neck-flange-dn40",
+        "group": "Flanges",
+        "label": "Weld neck flange DN40",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Weld neck flange",
+          "size": "DN40 (1 1/2 in)"
+        }
+      },
+      {
+        "id": "weld-neck-flange-dn50",
+        "group": "Flanges",
+        "label": "Weld neck flange DN50",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Weld neck flange",
+          "size": "DN50 (2 in)"
+        }
+      },
+      {
+        "id": "weld-neck-flange-dn80",
+        "group": "Flanges",
+        "label": "Weld neck flange DN80",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Weld neck flange",
+          "size": "DN80 (3 in)"
+        }
+      },
+      {
+        "id": "weld-neck-flange-dn100",
+        "group": "Flanges",
+        "label": "Weld neck flange DN100",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Weld neck flange",
+          "size": "DN100 (4 in)"
+        }
+      },
+      {
+        "id": "slip-on-flange-dn25",
+        "group": "Flanges",
+        "label": "Slip-on flange DN25",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Slip-on flange",
+          "size": "DN25 (1 in)"
+        }
+      },
+      {
+        "id": "slip-on-flange-dn40",
+        "group": "Flanges",
+        "label": "Slip-on flange DN40",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Slip-on flange",
+          "size": "DN40 (1 1/2 in)"
+        }
+      },
+      {
+        "id": "slip-on-flange-dn50",
+        "group": "Flanges",
+        "label": "Slip-on flange DN50",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Slip-on flange",
+          "size": "DN50 (2 in)"
+        }
+      },
+      {
+        "id": "slip-on-flange-dn80",
+        "group": "Flanges",
+        "label": "Slip-on flange DN80",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Slip-on flange",
+          "size": "DN80 (3 in)"
+        }
+      },
+      {
+        "id": "slip-on-flange-dn100",
+        "group": "Flanges",
+        "label": "Slip-on flange DN100",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Slip-on flange",
+          "size": "DN100 (4 in)"
+        }
+      },
+      {
+        "id": "blind-flange-dn25",
+        "group": "Flanges",
+        "label": "Blind flange DN25",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Blind flange",
+          "size": "DN25 (1 in)"
+        }
+      },
+      {
+        "id": "blind-flange-dn40",
+        "group": "Flanges",
+        "label": "Blind flange DN40",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Blind flange",
+          "size": "DN40 (1 1/2 in)"
+        }
+      },
+      {
+        "id": "blind-flange-dn50",
+        "group": "Flanges",
+        "label": "Blind flange DN50",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Blind flange",
+          "size": "DN50 (2 in)"
+        }
+      },
+      {
+        "id": "blind-flange-dn80",
+        "group": "Flanges",
+        "label": "Blind flange DN80",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Blind flange",
+          "size": "DN80 (3 in)"
+        }
+      },
+      {
+        "id": "blind-flange-dn100",
+        "group": "Flanges",
+        "label": "Blind flange DN100",
+        "icon": "icons/flange.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Blind flange",
+          "size": "DN100 (4 in)"
+        }
+      },
+      {
+        "id": "gate-valve-dn25",
+        "group": "Valves",
+        "label": "Gate valve DN25",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Gate valve",
+          "size": "DN25 (1 in)"
+        }
+      },
+      {
+        "id": "gate-valve-dn40",
+        "group": "Valves",
+        "label": "Gate valve DN40",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Gate valve",
+          "size": "DN40 (1 1/2 in)"
+        }
+      },
+      {
+        "id": "gate-valve-dn50",
+        "group": "Valves",
+        "label": "Gate valve DN50",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Gate valve",
+          "size": "DN50 (2 in)"
+        }
+      },
+      {
+        "id": "gate-valve-dn80",
+        "group": "Valves",
+        "label": "Gate valve DN80",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Gate valve",
+          "size": "DN80 (3 in)"
+        }
+      },
+      {
+        "id": "gate-valve-dn100",
+        "group": "Valves",
+        "label": "Gate valve DN100",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Gate valve",
+          "size": "DN100 (4 in)"
+        }
+      },
+      {
+        "id": "ball-valve-dn25",
+        "group": "Valves",
+        "label": "Ball valve DN25",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Ball valve",
+          "size": "DN25 (1 in)"
+        }
+      },
+      {
+        "id": "ball-valve-dn40",
+        "group": "Valves",
+        "label": "Ball valve DN40",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Ball valve",
+          "size": "DN40 (1 1/2 in)"
+        }
+      },
+      {
+        "id": "ball-valve-dn50",
+        "group": "Valves",
+        "label": "Ball valve DN50",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Ball valve",
+          "size": "DN50 (2 in)"
+        }
+      },
+      {
+        "id": "ball-valve-dn80",
+        "group": "Valves",
+        "label": "Ball valve DN80",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Ball valve",
+          "size": "DN80 (3 in)"
+        }
+      },
+      {
+        "id": "ball-valve-dn100",
+        "group": "Valves",
+        "label": "Ball valve DN100",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Ball valve",
+          "size": "DN100 (4 in)"
+        }
+      },
+      {
+        "id": "check-valve-dn25",
+        "group": "Valves",
+        "label": "Check valve DN25",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Check valve",
+          "size": "DN25 (1 in)"
+        }
+      },
+      {
+        "id": "check-valve-dn40",
+        "group": "Valves",
+        "label": "Check valve DN40",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Check valve",
+          "size": "DN40 (1 1/2 in)"
+        }
+      },
+      {
+        "id": "check-valve-dn50",
+        "group": "Valves",
+        "label": "Check valve DN50",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Check valve",
+          "size": "DN50 (2 in)"
+        }
+      },
+      {
+        "id": "check-valve-dn80",
+        "group": "Valves",
+        "label": "Check valve DN80",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Check valve",
+          "size": "DN80 (3 in)"
+        }
+      },
+      {
+        "id": "check-valve-dn100",
+        "group": "Valves",
+        "label": "Check valve DN100",
+        "icon": "icons/valve.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Check valve",
+          "size": "DN100 (4 in)"
+        }
+      },
+      {
+        "id": "tee-dn25",
+        "group": "Tees and reducers",
+        "label": "Tee DN25",
+        "icon": "icons/tee.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Tee",
+          "size": "DN25 (1 in)"
+        }
+      },
+      {
+        "id": "tee-dn40",
+        "group": "Tees and reducers",
+        "label": "Tee DN40",
+        "icon": "icons/tee.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Tee",
+          "size": "DN40 (1 1/2 in)"
+        }
+      },
+      {
+        "id": "tee-dn50",
+        "group": "Tees and reducers",
+        "label": "Tee DN50",
+        "icon": "icons/tee.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Tee",
+          "size": "DN50 (2 in)"
+        }
+      },
+      {
+        "id": "tee-dn80",
+        "group": "Tees and reducers",
+        "label": "Tee DN80",
+        "icon": "icons/tee.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Tee",
+          "size": "DN80 (3 in)"
+        }
+      },
+      {
+        "id": "tee-dn100",
+        "group": "Tees and reducers",
+        "label": "Tee DN100",
+        "icon": "icons/tee.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Tee",
+          "size": "DN100 (4 in)"
+        }
+      },
+      {
+        "id": "reducer-dn25",
+        "group": "Tees and reducers",
+        "label": "Reducer DN25 to DN20",
+        "icon": "icons/reducer.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Reducer",
+          "size": "DN25 (1 in)",
+          "second": "DN20 (3/4 in)"
+        }
+      },
+      {
+        "id": "reducer-dn40",
+        "group": "Tees and reducers",
+        "label": "Reducer DN40 to DN32",
+        "icon": "icons/reducer.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Reducer",
+          "size": "DN40 (1 1/2 in)",
+          "second": "DN32 (1 1/4 in)"
+        }
+      },
+      {
+        "id": "reducer-dn50",
+        "group": "Tees and reducers",
+        "label": "Reducer DN50 to DN40",
+        "icon": "icons/reducer.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Reducer",
+          "size": "DN50 (2 in)",
+          "second": "DN40 (1 1/2 in)"
+        }
+      },
+      {
+        "id": "reducer-dn80",
+        "group": "Tees and reducers",
+        "label": "Reducer DN80 to DN65",
+        "icon": "icons/reducer.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Reducer",
+          "size": "DN80 (3 in)",
+          "second": "DN65 (2 1/2 in)"
+        }
+      },
+      {
+        "id": "reducer-dn100",
+        "group": "Tees and reducers",
+        "label": "Reducer DN100 to DN80",
+        "icon": "icons/reducer.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Reducer",
+          "size": "DN100 (4 in)",
+          "second": "DN80 (3 in)"
+        }
+      },
+      {
+        "id": "elbow-90-dn25",
+        "group": "Elbows and caps",
+        "label": "Elbow 90° DN25",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Elbow 90°",
+          "size": "DN25 (1 in)"
+        }
+      },
+      {
+        "id": "elbow-90-dn40",
+        "group": "Elbows and caps",
+        "label": "Elbow 90° DN40",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Elbow 90°",
+          "size": "DN40 (1 1/2 in)"
+        }
+      },
+      {
+        "id": "elbow-90-dn50",
+        "group": "Elbows and caps",
+        "label": "Elbow 90° DN50",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Elbow 90°",
+          "size": "DN50 (2 in)"
+        }
+      },
+      {
+        "id": "elbow-90-dn80",
+        "group": "Elbows and caps",
+        "label": "Elbow 90° DN80",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Elbow 90°",
+          "size": "DN80 (3 in)"
+        }
+      },
+      {
+        "id": "elbow-90-dn100",
+        "group": "Elbows and caps",
+        "label": "Elbow 90° DN100",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Elbow 90°",
+          "size": "DN100 (4 in)"
+        }
+      },
+      {
+        "id": "elbow-45-dn25",
+        "group": "Elbows and caps",
+        "label": "Elbow 45° DN25",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Elbow 45°",
+          "size": "DN25 (1 in)"
+        }
+      },
+      {
+        "id": "elbow-45-dn40",
+        "group": "Elbows and caps",
+        "label": "Elbow 45° DN40",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Elbow 45°",
+          "size": "DN40 (1 1/2 in)"
+        }
+      },
+      {
+        "id": "elbow-45-dn50",
+        "group": "Elbows and caps",
+        "label": "Elbow 45° DN50",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Elbow 45°",
+          "size": "DN50 (2 in)"
+        }
+      },
+      {
+        "id": "elbow-45-dn80",
+        "group": "Elbows and caps",
+        "label": "Elbow 45° DN80",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Elbow 45°",
+          "size": "DN80 (3 in)"
+        }
+      },
+      {
+        "id": "elbow-45-dn100",
+        "group": "Elbows and caps",
+        "label": "Elbow 45° DN100",
+        "icon": "icons/elbow.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Elbow 45°",
+          "size": "DN100 (4 in)"
+        }
+      },
+      {
+        "id": "cap-dn25",
+        "group": "Elbows and caps",
+        "label": "Cap DN25",
+        "icon": "icons/cap.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Cap",
+          "size": "DN25 (1 in)"
+        }
+      },
+      {
+        "id": "cap-dn40",
+        "group": "Elbows and caps",
+        "label": "Cap DN40",
+        "icon": "icons/cap.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Cap",
+          "size": "DN40 (1 1/2 in)"
+        }
+      },
+      {
+        "id": "cap-dn50",
+        "group": "Elbows and caps",
+        "label": "Cap DN50",
+        "icon": "icons/cap.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Cap",
+          "size": "DN50 (2 in)"
+        }
+      },
+      {
+        "id": "cap-dn80",
+        "group": "Elbows and caps",
+        "label": "Cap DN80",
+        "icon": "icons/cap.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Cap",
+          "size": "DN80 (3 in)"
+        }
+      },
+      {
+        "id": "cap-dn100",
+        "group": "Elbows and caps",
+        "label": "Cap DN100",
+        "icon": "icons/cap.png",
+        "command": "fitting",
+        "inputs": {
+          "type": "Cap",
+          "size": "DN100 (4 in)"
+        }
+      },
+      {
+        "id": "pump-dn40",
+        "group": "Equipment",
+        "label": "Pump DN40",
+        "icon": "icons/pump.png",
+        "command": "equipment",
+        "inputs": {
+          "type": "Pump",
+          "size": "DN40 (1 1/2 in)"
+        }
+      },
+      {
+        "id": "pump-dn50",
+        "group": "Equipment",
+        "label": "Pump DN50",
+        "icon": "icons/pump.png",
+        "command": "equipment",
+        "inputs": {
+          "type": "Pump",
+          "size": "DN50 (2 in)"
+        }
+      },
+      {
+        "id": "pump-dn80",
+        "group": "Equipment",
+        "label": "Pump DN80",
+        "icon": "icons/pump.png",
+        "command": "equipment",
+        "inputs": {
+          "type": "Pump",
+          "size": "DN80 (3 in)"
+        }
+      },
+      {
+        "id": "pump-dn100",
+        "group": "Equipment",
+        "label": "Pump DN100",
+        "icon": "icons/pump.png",
+        "command": "equipment",
+        "inputs": {
+          "type": "Pump",
+          "size": "DN100 (4 in)"
+        }
+      },
+      {
+        "id": "tank-dn40",
+        "group": "Equipment",
+        "label": "Tank DN40",
+        "icon": "icons/tank.png",
+        "command": "equipment",
+        "inputs": {
+          "type": "Tank",
+          "size": "DN40 (1 1/2 in)"
+        }
+      },
+      {
+        "id": "tank-dn50",
+        "group": "Equipment",
+        "label": "Tank DN50",
+        "icon": "icons/tank.png",
+        "command": "equipment",
+        "inputs": {
+          "type": "Tank",
+          "size": "DN50 (2 in)"
+        }
+      },
+      {
+        "id": "tank-dn80",
+        "group": "Equipment",
+        "label": "Tank DN80",
+        "icon": "icons/tank.png",
+        "command": "equipment",
+        "inputs": {
+          "type": "Tank",
+          "size": "DN80 (3 in)"
+        }
+      },
+      {
+        "id": "tank-dn100",
+        "group": "Equipment",
+        "label": "Tank DN100",
+        "icon": "icons/tank.png",
+        "command": "equipment",
+        "inputs": {
+          "type": "Tank",
+          "size": "DN100 (4 in)"
+        }
+      }
+    ]
+  },
+  "skills": [
+    "skills/piping.md"
+  ]
+}
