@@ -1,11 +1,11 @@
 {
   "name": "Routing",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Mendy CAD",
   "icon": "icons/pipe.png",
   "about": "Pipes with elbows, flanges, valves, tees and reducers between the ports of an assembly. A route is a feature that follows the equipment it is connected to. ISO and ASME sizes, a library of parts to drag onto ports, a cut list.",
-  "mendy": "0.21.0",
-  "min_mendy": "0.21.0",
+  "mendy": "0.21.1",
+  "min_mendy": "0.21.1",
   "run": [
     "routing"
   ],
@@ -38,7 +38,7 @@
           "label": "Auto Route",
           "kind": "bool",
           "default": true,
-          "about": "Finds square ways between the points, out of each port the way it faces. Off: straight from point to point."
+          "about": "Finds square ways between the points, out of each port the way it faces, round the components between them where there is room. Off: straight from point to point."
         },
         {
           "id": "solution",
@@ -52,7 +52,7 @@
               true
             ]
           },
-          "about": "The ways there are, the shortest with the fewest elbows first. After the last comes the first again."
+          "about": "The ways there are: those that run into nothing first, then the shortest with the fewest elbows. After the last comes the first again."
         },
         {
           "id": "stub",
@@ -63,6 +63,16 @@
           "step": 10,
           "unit": "mm",
           "about": "At least this much from a port to the middle of the first elbow. 0: as short as the elbow allows."
+        },
+        {
+          "id": "least",
+          "label": "Shortest pipe",
+          "default": 50,
+          "min": 0,
+          "max": 100000,
+          "step": 10,
+          "unit": "mm",
+          "about": "Between two fittings there is a pipe of at least this length, or none: they are welded to each other. 0: of any length."
         },
         {
           "id": "g_pipe",
@@ -99,7 +109,7 @@
             "DN150 (6 in)",
             "DN200 (8 in)"
           ],
-          "about": "As the port: the size of the port at the start, or at the end; DN50 if neither has one."
+          "about": "As the port: the size of the port at the start, or at the end; DN50 if neither has one. A port of a size that is not on this list is told."
         },
         {
           "id": "reducers",
@@ -185,7 +195,7 @@
           "id": "valves",
           "label": "Valves",
           "kind": "points",
-          "about": "Click on the pipes of the route where valves go. Each comes with its two flanges."
+          "about": "Click on the pipes of the route where valves go. Each comes with its two flanges, and keeps its distance from the nearer end of its pipe when the route changes."
         },
         {
           "id": "valve_type",

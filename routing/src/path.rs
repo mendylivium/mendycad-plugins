@@ -125,6 +125,108 @@ pub struct Ask {
     pub ends: [f64; 2],
     /// At least this much straight out of a port.
     pub stub: f64,
+    /// The shortest pipe between two fittings; a quarter of the diameter
+    /// out of a port where it is not told.
+    pub least: Option<f64>,
+    /// What is in the way.
+    pub boxes: Vec<Block>,
+}
+
+/// The box round something in the assembly.
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub name: String,
+    pub lo: V,
+    pub hi: V,
+    /// The port at the start, or at the end, is on it: the pipe may leave
+    /// through its box.
+    pub own: [bool; 2],
+}
+
+/// Room left between a pipe and what it is led round.
+const CLEAR: f64 = 25.0;
+
+impl Block {
+    /// How much of a line lies in the box, made larger by `by`.
+    fn within(&self, a: V, b: V, by: f64) -> f64 {
+        let d = sub(b, a);
+        let (mut from, mut to) = (0.0f64, 1.0f64);
+        for i in 0..3 {
+            let (lo, hi) = (self.lo[i] - by, self.hi[i] + by);
+            if d[i].abs() < 1e-9 {
+                if a[i] <= lo || a[i] >= hi {
+                    return 0.0;
+                }
+                continue;
+            }
+            let (x, y) = ((lo - a[i]) / d[i], (hi - a[i]) / d[i]);
+            (from, to) = (from.max(x.min(y)), to.min(x.max(y)));
+        }
+        (to - from).max(0.0) * len(d)
+    }
+}
+
+impl Ask {
+    /// What a way runs into, by its place in `boxes`; and how much of it lies
+    /// in the boxes of what its own ports are on.
+    pub fn hits(&self, path: &[V]) -> (Vec<usize>, f64) {
+        let (mut into, mut own) = (vec![], 0.0);
+        let r = self.od / 2.0 - 0.5;
+        for (k, w) in path.windows(2).enumerate() {
+            // (Not behind its ends: what the pipe is joined to goes on there.)
+            let (mut w, u) = ([w[0], w[1]], unit(sub(w[1], w[0])).unwrap_or([0.0; 3]));
+            let l = dist(w[0], w[1]);
+            if k == 0 {
+                w[0] = add(w[0], u, r.min(l / 2.0));
+            }
+            if k + 2 == path.len() {
+                w[1] = add(w[1], u, -r.min(l / 2.0));
+            }
+            for (i, b) in self.boxes.iter().enumerate() {
+                let l = b.within(w[0], w[1], r);
+                if l < 0.5 || k == 0 && b.own[0] || k + 2 == path.len() && b.own[1] {
+                    continue;
+                }
+                if b.own[0] || b.own[1] {
+                    own += l;
+                } else if !into.contains(&i) {
+                    into.push(i);
+                }
+            }
+        }
+        (into, own)
+    }
+
+    /// Does it go lower than all there is?
+    fn under(&self, path: &[V]) -> bool {
+        let low = self.boxes.iter().map(|b| b.lo[1]).chain(self.points.iter().map(|p| p[1] - self.od / 2.0)).fold(f64::MAX, f64::min);
+        !self.boxes.is_empty() && path.iter().any(|p| p[1] - self.od / 2.0 < low - 0.5)
+    }
+
+    /// Straight pieces shorter than they may be. (None at all is well: two
+    /// fittings welded to each other.)
+    fn too_short(&self, path: &[V]) -> usize {
+        let (Some(least), cut) = (self.least, cuts(path, self.radius)) else { return 0 };
+        let rest = |i: usize| {
+            let ends = if i == 0 { self.ends[0] } else { 0.0 } + if i + 2 == path.len() { self.ends[1] } else { 0.0 };
+            dist(path[i], path[i + 1]) - cut[i] - cut[i + 1] - ends
+        };
+        (0..path.len() - 1).filter(|i| (0.05..least - 0.05).contains(&rest(*i))).count()
+    }
+
+    /// How bad a way is: what it runs into first, then its length and elbows.
+    pub fn cost(&self, p: &[V]) -> (usize, f64) {
+        let (into, own) = self.hits(p);
+        let elbow = 4.0 * self.radius + self.od;
+        let l: f64 = p.windows(2).map(|w| dist(w[0], w[1])).sum();
+        let more = (p.len().saturating_sub(2) + 2 * self.too_short(p)) as f64 * elbow;
+        (2 * into.len() + self.under(p) as usize, l + more + 5.0 * own)
+    }
+}
+
+/// Which way each leg goes, to know a way again when its ends have moved.
+pub fn turns(path: &[V]) -> Vec<[i32; 3]> {
+    path.windows(2).filter_map(|w| unit(sub(w[1], w[0]))).map(|u| u.map(|x| (x * 100.0).round() as i32)).collect()
 }
 
 /// Every square way through the points, best first.
@@ -133,7 +235,7 @@ pub fn ways(a: &Ask) -> Vec<Vec<V>> {
     if n < 2 {
         return vec![];
     }
-    let reach = |i: usize| a.stub.max(a.ends[i] + a.radius + 0.25 * a.od);
+    let reach = |i: usize| a.stub.max(a.ends[i] + a.radius + a.least.unwrap_or(0.25 * a.od));
     // Square to the port it starts from, if that is turned.
     let axes = match a.out[0].or(a.out[1]).filter(|d| d.iter().all(|x| x.abs() < 0.9999)) {
         Some(u) => {
@@ -152,7 +254,7 @@ pub fn ways(a: &Ask) -> Vec<Vec<V>> {
         tail.push(nodes[n - 1]);
         nodes[n - 1] = add(nodes[n - 1], d, reach(1));
     }
-    let round = 2.0 * a.radius + a.od;
+    let round = 2.0 * a.radius + a.od.max(a.least.unwrap_or(0.0));
     let square = |from: V, to: V| -> Vec<Vec<V>> {
         let by = sub(to, from);
         let parts: Vec<V> = axes.iter().map(|x| add([0.0; 3], *x, dot(by, *x))).filter(|p| len(*p) > 1e-6).collect();
@@ -167,9 +269,12 @@ pub fn ways(a: &Ask) -> Vec<Vec<V>> {
         };
         orders.iter().map(walk).collect()
     };
-    let weigh = |p: &[V]| -> f64 {
-        let l: f64 = p.windows(2).map(|w| dist(w[0], w[1])).sum();
-        l + (p.len().saturating_sub(2)) as f64 * (4.0 * a.radius + a.od)
+    let sorted = |mut l: Vec<Vec<V>>| {
+        l.sort_by_cached_key(|p| {
+            let c = a.cost(p);
+            (c.0, (c.1 * 1e3).round() as i64)
+        });
+        l
     };
     let sound = |p: &[V], whole: bool| -> Option<Vec<V>> {
         let p = corners(p)?;
@@ -189,9 +294,30 @@ pub fn ways(a: &Ask) -> Vec<Vec<V>> {
                 }
             };
             square(w[0], w[1]).into_iter().for_each(&mut take);
-            // Round about: aside first.
+            // Round about: aside first, by an elbow's width or past what is
+            // in the way.
+            let mut met: Vec<usize> = vec![];
+            for way in square(w[0], w[1]) {
+                for i in a.hits(&[vec![w[0]], way].concat()).0 {
+                    if !met.contains(&i) {
+                        met.push(i);
+                    }
+                }
+            }
+            met.truncate(8);
             for x in axes {
-                for k in [-round, round] {
+                let mut by = vec![-round, round];
+                let along = |b: &Block| {
+                    let ends = (0..8).map(|k| dot([0, 1, 2].map(|i| if k >> i & 1 == 0 { b.lo[i] } else { b.hi[i] }), x));
+                    ends.fold((f64::MAX, f64::MIN), |(lo, hi), t| (lo.min(t), hi.max(t)))
+                };
+                let (at, room) = (dot(w[0], x), a.od / 2.0 + CLEAR);
+                let each: Vec<(f64, f64)> = met.iter().map(|i| along(&a.boxes[*i])).collect();
+                let all = each.iter().fold((f64::MAX, f64::MIN), |m, e| (m.0.min(e.0), m.1.max(e.1)));
+                for (lo, hi) in each.into_iter().chain((met.len() > 1).then_some(all)) {
+                    by.extend([lo - room - at, hi + room - at].into_iter().filter(|k| k.abs() > round));
+                }
+                for k in by {
                     let aside = add(w[0], x, k);
                     for rest in square(aside, w[1]) {
                         take([vec![aside], rest].concat());
@@ -199,7 +325,7 @@ pub fn ways(a: &Ask) -> Vec<Vec<V>> {
                 }
             }
         }
-        next.sort_by(|p, q| weigh(p).total_cmp(&weigh(q)));
+        let mut next = sorted(next);
         next.truncate(200);
         found = next;
     }
@@ -212,7 +338,7 @@ pub fn ways(a: &Ask) -> Vec<Vec<V>> {
             out.push(a.points.clone());
         }
     }
-    out.sort_by(|p, q| weigh(p).total_cmp(&weigh(q)));
+    let out = sorted(out);
     let mut kept: Vec<Vec<V>> = vec![];
     for p in out {
         if !kept.iter().any(|k| k.len() == p.len() && k.iter().zip(&p).all(|(a, b)| dist(*a, *b) < 1e-3)) {
@@ -227,7 +353,7 @@ mod tests {
     use super::*;
 
     fn ask(a: V, da: V, b: V, db: V) -> Ask {
-        Ask { points: vec![a, b], out: [Some(da), Some(db)], od: 60.3, radius: 76.0, ends: [45.0, 45.0], stub: 0.0 }
+        Ask { points: vec![a, b], out: [Some(da), Some(db)], od: 60.3, radius: 76.0, ends: [45.0, 45.0], stub: 0.0, least: None, boxes: vec![] }
     }
 
     #[test]
@@ -263,6 +389,28 @@ mod tests {
     fn ports_in_line_need_no_elbow() {
         let w = ways(&ask([0.0; 3], [1.0, 0.0, 0.0], [120.0, 0.0, 0.0], [-1.0, 0.0, 0.0]));
         assert_eq!(w[0].len(), 2);
+    }
+
+    /// Round a block between the ports: not through it, nor under the floor.
+    #[test]
+    fn past_what_is_in_the_way() {
+        let mut a = ask([0.0, 300.0, 0.0], [1.0, 0.0, 0.0], [2000.0, 300.0, 0.0], [-1.0, 0.0, 0.0]);
+        let block = |name: &str, lo: V, hi: V, own: [bool; 2]| Block { name: name.into(), lo, hi, own };
+        a.least = Some(50.0);
+        a.boxes = vec![block("Block", [800.0, 0.0, -400.0], [1200.0, 900.0, 400.0], [false; 2]), block("Pump", [-500.0, 0.0, -200.0], [0.0, 500.0, 200.0], [true, false])];
+        let w = ways(&a);
+        assert!(a.hits(&w[0]).0.is_empty() && w[0].iter().all(|p| p[1] > 30.0), "{:?}", w[0]);
+        assert!(w.iter().filter(|p| a.hits(p).0.is_empty()).count() >= 2, "both sides, or over it");
+        // Straight through is still there to be chosen, last.
+        assert!(w.iter().any(|p| p.len() == 2) && w[0].len() > 2);
+        for p in &w {
+            assert!(a.cost(p).0 > 0 || a.too_short(p) == 0 || a.cost(p) >= a.cost(&w[0]));
+        }
+        // No pieces of a few millimetres out of a port.
+        a.boxes.clear();
+        a.out[1] = Some([0.0, 1.0, 0.0]);
+        let w = ways(&a);
+        assert_eq!(a.too_short(&w[0]), 0, "{:?}", w[0]);
     }
 
     #[test]

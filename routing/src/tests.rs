@@ -167,3 +167,99 @@ fn lists_and_equipment() {
     });
     assert!(c["message"].as_str().unwrap().contains("Pipe<1> and Wall<1>: 12.5"));
 }
+
+/// A size Routing does not have is told, not made another.
+#[test]
+fn an_unknown_size_is_told() {
+    let mut i = json!({"points": [port([0.0; 3], [1.0, 0.0, 0.0], "d63", "flange"), port([1500.0, 0.0, 0.0], [-1.0, 0.0, 0.0], "DN50", "flange")], "size": "As the port", "auto": true});
+    let e = route(&i).err().unwrap();
+    assert!(e.contains("at the start") && e.contains("\"d63\""), "{e}");
+    // The user says which: made, with a warning.
+    i["size"] = json!("DN50 (2 in)");
+    assert!(route(&i).unwrap().told().contains("Warning: the port at the start is d63"));
+    let e = fitting(&json!({"at": [port([0.0; 3], UP, "d63", "pipe")], "type": "Gate valve", "size": "DN50"})).err().unwrap();
+    assert!(e.contains("\"d63\""), "{e}");
+    let rim = json!({"kind": "center", "point": [0, 0, 0], "direction": [1, 0, 0], "radius": 31.5});
+    let i = json!({"points": [rim, free([900.0, 0.0, 0.0])]});
+    assert!(route(&i).unwrap().told().contains("63 mm across"));
+}
+
+fn answered(i: &Value, before: &Value, components: Value) -> Value {
+    let r = answer(&json!({"command": "route", "inputs": i, "data": before["edit"]["data"], "feature": {"id": 7}, "model": {"components": components}}), &mut |_| json!({}));
+    assert!(r["error"].is_null(), "{r}");
+    r
+}
+
+fn at(r: &Value, tag: &str) -> V {
+    let s = r["edit"]["steps"].as_array().unwrap().iter().find(|s| s["args"]["tag"] == tag).unwrap();
+    vector(&s["args"]["position"]).unwrap()
+}
+
+/// A valve 400 mm from the tank stays there when the tank is moved, on
+/// whichever leg it is; put elsewhere, it is where it was put.
+#[test]
+fn valves_go_along_with_the_route() {
+    let ports = |x: f64| json!([port([x, 300.0, 0.0], [1.0, 0.0, 0.0], "DN50", "flange"), port([3000.0, 300.0, 1500.0], [0.0, 0.0, -1.0], "DN50", "flange")]);
+    let mut i = json!({"points": ports(0.0), "auto": true, "solution": 1, "valves": [free([500.0, 300.0, 0.0])], "tees": [free([3000.0, 300.0, 900.0])]});
+    let one = answered(&i, &json!({}), json!([]));
+    assert_eq!(at(&one, "valve1"), [425.0, 300.0, 0.0]);
+    let tee = at(&one, "tee1");
+    i["points"] = ports(-1000.0);
+    let two = answered(&i, &one, json!([]));
+    assert_eq!((at(&two, "valve1"), at(&two, "tee1")), ([-575.0, 300.0, 0.0], tee));
+    // The program puts its point there, and it is the same valve.
+    let mut j = i.clone();
+    j["valves"] = json!([free(vector(&two["edit"]["inputs"]["valves"][0]).unwrap())]);
+    assert_eq!(answered(&j, &two, json!([]))["edit"]["steps"], two["edit"]["steps"]);
+    // And back again: as it was.
+    i["points"] = ports(0.0);
+    assert_eq!(answered(&i, &two, json!([]))["edit"], one["edit"]);
+    i["valves"] = json!([free([900.0, 300.0, 0.0])]);
+    assert_eq!(at(&answered(&i, &one, json!([])), "valve1"), [825.0, 300.0, 0.0]);
+}
+
+/// Round what stands between the ports, and told where a pipe goes through.
+#[test]
+fn past_the_equipment() {
+    let mut i = json!({"points": [port([0.0, 300.0, 0.0], [1.0, 0.0, 0.0], "DN50", "flange"), port([2000.0, 300.0, 0.0], [-1.0, 0.0, 0.0], "DN50", "flange")], "auto": true, "solution": 1, "least": 50});
+    let block = |x: f64| json!([
+        {"id": 3, "name": "Block", "boxes": [[[x, 0, -300], [x + 400.0, 700, 300]]]},
+        {"id": 9, "name": "Its own pipe", "feature": 7, "boxes": [[[0, 200, -100], [2000, 400, 100]]]},
+    ]);
+    let r = answered(&i, &json!({}), block(800.0));
+    let path: Vec<V> = r["edit"]["data"]["path"].as_array().unwrap().iter().filter_map(vector).collect();
+    assert!(path.len() == 6 && path.iter().all(|p| p[1] >= 300.0) && !r["message"].as_str().unwrap().contains("Warning"), "{path:?} {}", r["message"]);
+    // Made again for a valve, it goes the same way; its lists are of it.
+    let mut j = i.clone();
+    j["valves"] = json!([free(add(path[2], sub(path[3], path[2]), 0.5))]);
+    let again = answered(&j, &r, block(800.0));
+    assert_eq!(again["edit"]["data"]["path"], r["edit"]["data"]["path"]);
+    let m = made(&json!({"features": [{"name": "Route1", "command": "route", "inputs": i, "data": r["edit"]["data"]}]}));
+    let cut: f64 = m[0].pipes.iter().map(|p| p.1).sum();
+    assert!(r["message"].as_str().unwrap().starts_with(&format!("{} mm", round((cut * 10.0).round() / 10.0))), "{} {cut}", r["message"]);
+    // Straight through, as the user wants it.
+    i["auto"] = json!(false);
+    assert!(answered(&i, &r, block(800.0))["message"].as_str().unwrap().contains("Warning: it seems to run into Block."));
+}
+
+/// Elbows nobody sells, and pipes nobody can weld in.
+#[test]
+fn what_cannot_be_bought_or_made_is_told() {
+    let bent = |z: f64| json!({"points": [free([0.0; 3]), free([1000.0, 0.0, 0.0]), free([2000.0, 0.0, z])], "size": "DN50", "auto": false, "least": 50});
+    assert!(route(&bent(750.0)).unwrap().told().contains("an elbow of 36.9°"));
+    assert!(!route(&bent(1000.0)).unwrap().told().contains("Warning"));
+    // From a port to an elbow: a pipe that can be made, or none.
+    let two = |least: f64| json!({"points": [port([0.0; 3], UP, "DN50", "flange"), port([1200.0, 900.0, 500.0], UP, "DN50", "flange")], "auto": true, "least": least});
+    for least in [0.0, 50.0, 200.0] {
+        let r = route(&two(least)).unwrap();
+        joined(&r);
+        assert!(r.pieces.iter().filter_map(|p| p.cut).all(|c| c.0 > least - 0.01) && !r.told().contains("Warning"), "{least}: {}", r.told());
+    }
+    // A valve picked next to an elbow, and the end of the stock.
+    let i = json!({"points": [free([0.0; 3]), free([1000.0, 0.0, 0.0]), free([1000.0, 0.0, 1000.0])], "size": "DN50", "auto": false, "least": 50, "valves": [free([790.0, 0.0, 0.0])], "stock": 300});
+    let r = route(&i).unwrap();
+    joined(&r);
+    assert!(r.pieces.iter().filter_map(|p| p.cut).all(|c| c.0 > 49.9), "{:?}", r.pieces.iter().filter_map(|p| p.cut).collect::<Vec<_>>());
+    let short = json!({"points": [free([0.0; 3]), free([170.0, 0.0, 0.0]), free([170.0, 0.0, 180.0]), free([900.0, 0.0, 180.0])], "size": "DN50", "auto": false, "least": 50});
+    assert!(route(&short).unwrap().told().contains("a pipe of only 28 mm"), "{}", route(&short).unwrap().told());
+}
