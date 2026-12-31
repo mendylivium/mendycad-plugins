@@ -6,6 +6,7 @@ const LANGUAGES: [&str; 9] = ["pt", "es", "de", "fr", "zh", "ja", "ru", "it", "k
 /// English, then in the order of `LANGUAGES`. A longer one stands before
 /// one it begins with.
 const WORDS: &[(&str, [&str; 9])] = &[
+    ("Pipe with socket", ["Tubo com bolsa", "Tubo con copa", "Rohr mit Muffe", "Tube prémanchonné", "承口管", "受口付き管", "Труба с раструбом", "Tubo bicchierato", "소켓 파이프"]),
     ("Pipe", ["Tubo", "Tubo", "Rohr", "Tube", "管", "管", "Труба", "Tubo", "파이프"]),
     ("Elbow", ["Joelho", "Codo", "Bogen", "Coude", "弯头", "エルボ", "Отвод", "Gomito", "엘보"]),
     ("Tee", ["Tê", "Te", "T-Stück", "Té", "三通", "チーズ", "Тройник", "Raccordo a T", "티"]),
@@ -46,6 +47,7 @@ mod tests {
         assert_eq!(name("Reducing bush PVC-U d63 to d50", "pt-BR"), "Bucha de redução PVC-U d63 x d50");
         assert_eq!(name("Union ball valve PVC-U d63", "fr-FR"), "Vanne à bille union PVC-U d63");
         assert_eq!(name("Bolt set M16 x 75, 4 pcs", "de-DE"), "Schraubensatz M16 x 75, 4 Stk.");
+        assert_eq!(name("Pipe with socket PVC-U d110 x 4.2 L6000", "fr-FR"), "Tube prémanchonné PVC-U d110 x 4.2 L6000");
         assert_eq!(name("Pipe PVC-U d63 x 4.7 L332", "en-US"), "Pipe PVC-U d63 x 4.7 L332");
         for n in ["Weld neck flange DN50 PN16", "Slip-on flange DN50 PN16", "Blind flange DN50 PN16", "Gate valve DN50 PN16", "Check valve DN50 PN16", "Cap DN50 60.3 x 3.6"] {
             assert_ne!(name(n, "ja-JP"), n);

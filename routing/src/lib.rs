@@ -21,7 +21,7 @@ pub fn answer(request: &Value, ask: &mut dyn FnMut(Value) -> Value) -> Value {
         let _ = sizes::KEEP.set(k.into());
     }
     let done = match request["command"].as_str().unwrap_or_default() {
-        "route" => route_of(request).map(|(r, ends)| {
+        "route" => route_of(request).map(|(r, ends, ports)| {
             let mut e = edit(request, &r.pieces, r.told());
             e["edit"]["data"] = r.data.clone();
             e["edit"]["data"]["ends"] = ends;
@@ -30,6 +30,7 @@ pub fn answer(request: &Value, ask: &mut dyn FnMut(Value) -> Value) -> Value {
             for k in ["valves", "tees", "saddles"] {
                 e["edit"]["inputs"][k] = r.data[k].as_array().into_iter().flatten().map(|m| m["now"].clone()).collect();
             }
+            e["edit"]["inputs"]["points"] = ports;
             e
         }),
         "fitting" => {
@@ -38,6 +39,7 @@ pub fn answer(request: &Value, ask: &mut dyn FnMut(Value) -> Value) -> Value {
                 let notes = t.notes.into_iter().chain(codes(&p, standard(&t.inputs)));
                 let mut e = edit(request, &p, notes.fold(words::name(&told, text(request, "language")), |a, n| format!("{a}. {n}")));
                 e["edit"]["data"] = json!({"ends": t.kept});
+                e["edit"]["inputs"]["at"] = free::found(i, &t.inputs, "at");
                 network(request, &mut e);
                 e
             })
@@ -53,13 +55,14 @@ pub fn answer(request: &Value, ask: &mut dyn FnMut(Value) -> Value) -> Value {
 }
 
 /// The route that is asked for, and what is kept of the ports it took.
-fn route_of(request: &Value) -> Result<(Route, Value), String> {
+fn route_of(request: &Value) -> Result<(Route, Value, Value), String> {
     let around = Around::of(request);
     let t = free::take(request, &request["inputs"], request["feature"]["id"].as_u64(), &request["data"], "points", &around);
     let mut r = route_in(&t.inputs, &around)?;
     r.notes.extend(t.notes);
     r.notes.extend(codes(&r.pieces, r.pipe.standard));
-    Ok((r, t.kept))
+    let ports = free::found(&request["inputs"], &t.inputs, "points");
+    Ok((r, t.kept, ports))
 }
 
 fn edit(request: &Value, pieces: &[Placed], told: String) -> Value {
@@ -131,6 +134,8 @@ struct Spot {
     /// How far a pipe goes into the port.
     depth: f64,
     diameter: Option<f64>,
+    /// What was dropped here from the library: the inputs of that item.
+    item: Value,
 }
 
 fn spots(v: &Value) -> Vec<Spot> {
@@ -146,6 +151,7 @@ fn spots(v: &Value) -> Vec<Spot> {
             on: p["on"]["id"].as_u64(),
             depth: port["depth"].as_f64().unwrap_or(0.0).max(0.0),
             diameter: p["radius"].as_f64().map(|r| 2.0 * r),
+            item: p["item"]["inputs"].clone(),
         })
     };
     v.as_array().map(|a| a.iter().filter_map(one).collect()).unwrap_or_default()
@@ -194,6 +200,25 @@ fn flange_kind(name: &str, flanged: bool) -> Option<Kind> {
         "None" => None,
         _ => flanged.then_some(Kind::WeldNeck),
     }
+}
+
+/// Whether what was dropped on a pipe from the library goes in it: the pipe
+/// gives the size, and says so where that is another.
+fn goes_in(item: &Value, what: &str, pipe: &Pipe, notes: &mut Vec<String>) -> Result<(), String> {
+    if !item.is_object() {
+        return Ok(());
+    }
+    let glued = item["glued_type"].is_string();
+    let name = if glued { text(item, "glued_type") } else { text(item, "type") };
+    if glued != pipe.glue().is_some() {
+        let (is, of) = if glued { ("glued pipe", "steel") } else { ("steel pipe", "PVC-U") };
+        return Err(format!("{what}: this {} is for {is}, and the route is {of}. Take one for {of} from the library.", name.to_lowercase()));
+    }
+    let size = text(item, if glued { "glued_size" } else { "size" });
+    if sized(size, pipe.standard).is_none_or(|p| p.size.dn != pipe.size.dn) {
+        notes.push(format!("Warning: {what} is made in the size of the pipe, {}, not in {}", pipe.label(), size.split(" (").next().unwrap_or(size)));
+    }
+    Ok(())
 }
 
 /// The angle of each of several: its own from a list like "0, 90, -45", or
@@ -266,7 +291,7 @@ fn mark(path: &[V], at: V, picked: V) -> Value {
     let before: f64 = legs[..k].iter().sum::<f64>() + t;
     let back = before > legs.iter().sum::<f64>() / 2.0;
     let (leg, along) = if back { (legs.len() - 1 - k, legs[k] - t) } else { (k, t) };
-    json!({"picked": picked, "now": at, "end": back, "leg": leg, "along": along})
+    json!({"picked": picked, "now": add(path[k], unit(sub(path[k + 1], path[k])).unwrap_or([0.0; 3]), t), "end": back, "leg": leg, "along": along})
 }
 
 /// Where that is now.
@@ -437,7 +462,11 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
     let gap = if glued.is_some() { 0.0 } else { i["gap"].as_f64().unwrap_or(0.0).max(0.0) };
     let seam = glued.map_or(gap, |g| g.rib);
     let stock = i["stock"].as_f64().unwrap_or(0.0).max(0.0);
-    if stock > 0.0 && stock < 100.0f64.max(2.0 * glue::between(&pipe)) {
+    // Pipes with a socket go into each other. (A route from before there
+    // were any keeps its couplings until it is edited.)
+    let belled = glued.is_some() && text(i, "joints").starts_with("Socket");
+    let (bell, flared) = (glued.filter(|_| belled).map_or(0.0, |g| g.socket), if belled { parts::glued::flared(&pipe) } else { 0.0 });
+    if stock > 0.0 && stock < 100.0f64.max(2.0 * glue::between(&pipe)).max(3.0 * flared) {
         return Err("The stock length is too short for this pipe. Give more, or 0 for pipes in one piece.".into());
     }
     let reduce = i["reducers"].as_bool().unwrap_or(true);
@@ -595,6 +624,14 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
     }
 
     // ---- valves and tees, on the nearest leg ----
+    let dropped = |k: &str| -> Vec<Value> { spots(&i[k]).into_iter().map(|s| s.item).collect() };
+    let (valve_items, tee_items) = (dropped("valves"), dropped("tees"));
+    for (n, v) in valve_items.iter().enumerate() {
+        goes_in(v, &format!("Valve {}", n + 1), &pipe, &mut notes)?;
+    }
+    for (n, v) in tee_items.iter().enumerate() {
+        goes_in(v, &format!("Tee {}", n + 1), &pipe, &mut notes)?;
+    }
     let (valves, valve_marks) = placed_on(&path, spots(&i["valves"]), &kept["valves"]);
     let (tees, tee_marks) = placed_on(&path, spots(&i["tees"]), &kept["tees"]);
     let (saddles, saddle_marks) = placed_on(&path, spots(&i["saddles"]), &kept["saddles"]);
@@ -609,7 +646,7 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
             inline[k].push(Inline { at: t + shift, half, what, make });
         }
     };
-    let kind = match text(i, "valve_type") {
+    let kind_of = |t: &str| match t {
         t if t.starts_with("Ball") => Valve::Ball,
         t if t.starts_with("Check") => Valve::Check,
         _ => Valve::Gate,
@@ -624,6 +661,9 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
             put(at, (b - a) / 2.0, half, format!("Valve {}", n + 1), Box::new(make));
             continue;
         }
+        // One from the library is what it was there.
+        let own = text(&valve_items[n], "type");
+        let kind = kind_of(if own.is_empty() { text(i, "valve_type") } else { own });
         let (mut v, mut f) = (parts::valve(&pipe, kind), parts::flange(&pipe, Kind::WeldNeck));
         v.ports.clear();
         f.ports.clear();
@@ -715,22 +755,28 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
             let (mut a, b) = (at + before, stop - after);
             let mut cuts: Vec<(f64, f64)> = vec![];
             while b - a > 0.05 {
-                let mut one = if stock > 0.0 { (b - a).min(stock) } else { b - a };
-                // Not a bit left over that is too short to weld in.
-                let (rest, least) = (b - a - one - seam, least.unwrap_or(0.0));
-                if rest > 0.05 && rest < least && one > 2.0 * least {
-                    one -= least - rest;
+                // The first goes into a fitting, or is an end: its socket is
+                // sawn off.
+                let whole = if cuts.is_empty() { stock - flared } else { stock };
+                let mut one = if stock > 0.0 { (b - a).min(whole) } else { b - a };
+                // Not a bit left over that is too short to weld in; the last
+                // with a socket goes into the next fitting with its other end.
+                let (left, least) = (b - a - one, least.unwrap_or(0.0));
+                let (rest, need) = if belled { (left + bell, least.max(flared + deep + pipe.wall() * 2.0)) } else { (left - seam, least) };
+                if left > 0.05 && rest < need && one > 2.0 * need {
+                    one -= need - rest;
                 }
                 // Its joint not under a clamp: the pipe ends before that one.
                 if let (Some(c), true) = (&clamp, b - a - one > 0.05) {
-                    let joint = |one: f64| (a + one - deep, a + one + seam + deep);
+                    let (back, on) = if belled { (bell, flared - bell) } else { (deep, seam + deep) };
+                    let joint = |one: f64| (a + one - back, a + one + on);
                     let half = c.length / 2.0;
                     let mut sites: Vec<f64> = clamped.iter().filter(|c| c.0 == k).map(|c| c.1).collect();
                     sites.sort_by(f64::total_cmp);
                     let mut less = one;
                     for x in sites.into_iter().rev() {
                         if joint(less).0 < x + half - 1e-6 && joint(less).1 > x - half + 1e-6 {
-                            less = x - half - deep - seam - a;
+                            less = x - half - on - a;
                         }
                     }
                     if less > least.max(glue::between(&pipe)).max(1.0) {
@@ -739,13 +785,21 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
                     joints.push(joint(one));
                 }
                 cuts.push((a, one));
-                a += one + seam;
+                // The last: the next would only go into its own end.
+                if b - a - one <= 0.05 {
+                    break;
+                }
+                // Each has to lead on, or there would be no end of them.
+                if (belled && one < bell + 1.0) || cuts.len() > 20_000 {
+                    return Err("The stock length is too short for this way. Give more, or 0 for pipes in one piece.".into());
+                }
+                a += one + if belled { -bell } else { seam };
             }
             let count = cuts.len();
             if count == 0 && glued.is_some() && !list.is_empty() | (legs.len() > 1) {
                 small.push("0 mm".into());
             }
-            if glued.is_some() {
+            if glued.is_some() && !belled {
                 for (a, one) in cuts.iter().skip(1).map(|c| (c.0 - seam, seam)) {
                     let mut c = parts::glued::coupling(&pipe)?;
                     c.ports.clear();
@@ -755,22 +809,24 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
                 }
             }
             for (m, (a, one)) in cuts.into_iter().enumerate() {
-                let one = (one * 1e3).round() / 1e3;
-                let mut p = parts::pipe(&pipe, one);
+                // Never rounded up: it would run into what it ends at.
+                let one = (one * 1e3 + 1e-3).floor() / 1e3;
+                let sleeve = belled && m > 0;
+                let mut p = if sleeve { parts::glued::socketed(&pipe, one)? } else { parts::pipe(&pipe, one) };
                 // A free end is where the next route can start.
-                let port = |name, z, dir| parts::Port { name, at: [0.0, 0.0, z], out: [0.0, 0.0, dir], size: pipe.label(), kind: "pipe" };
+                let port = |p: &Part, name, l, dir| parts::Port { name, at: p.along(l), out: p.along(dir), size: pipe.label(), kind: "pipe" };
                 if k == 0 && n == 0 && m == 0 && ends[0].0.is_empty() && !first.port {
-                    p.ports.push(port("start", 0.0, -1.0));
+                    p.ports.push(port(&p, "start", 0.0, -1.0));
                 }
                 if k == end && n + 1 == stops.len() && m + 1 == count && ends[1].0.is_empty() && !last.port {
-                    p.ports.push(port("end", one, 1.0));
+                    p.ports.push(port(&p, "end", one, 1.0));
                 }
                 bits += 1;
                 if least.is_some_and(|l| one < l - 2.0 * gap - 0.05) {
                     small.push(format!("{} mm", (one * 10.0).round() / 10.0));
                 }
                 let mut placed = Placed::new(format!("pipe{bits}"), p, add(*from, *u, a), *u, side(*u, 0.0));
-                placed.cut = Some((one, parts::mass(&pipe, one)));
+                placed.cut = Some((one, if sleeve { parts::glued::weight(&pipe, one) } else { parts::mass(&pipe, one) }));
                 placed.size = pipe.short();
                 pieces.push(placed);
             }

@@ -43,6 +43,9 @@ needs:
   from the nearer end of their pipe when the route changes. A tee has a port named
   `branch`: start the next route there. `branch_turn` turns it round the pipe, from up.
   `branch_turns` gives each tee its own, in the order of `tees`: "0, 90, -45".
+- A valve or a tee of the library (`library_items` with its item and `at` on the middle of a pipe) goes
+  into the route of that pipe, as a point more of **valves** or **tees**. It keeps its own type, in the
+  size of the pipe. Deleting the component closes the pipe again.
 - **saddles** are points where a clamp with a branch goes round the pipe, which is drilled and not
   cut: for a small branch on a big line, or on one that is there already. The branch is at most three
   quarters of the pipe. `saddle_size` (steel) or `glued_saddle` (plastic) is its size, `saddle_turn` or
@@ -73,9 +76,11 @@ built as it is: change it, or tell the user.
 - Elbows, 45° or 90° only: another angle is an error. Lead the pipe with a point more.
 - Between two fittings there is always a pipe, as long as the two sockets are deep. If it does not fit,
   the answer says so: move the points apart or take another **solution**.
-- **valves** are union ball valves. **stock** joins the pieces with couplings.
+- **valves** are union ball valves. **stock** makes long pipes of several. **joints** "Socket on
+  the pipe" (the default): each is glued into the socket the next one has from the factory; its length is
+  all of it, with that socket. "Coupling": cut ends in a sleeve, as after a repair.
 - The fittings are measured differently by each maker. The command `plugin_routing_range` gives the user a
-  range file of their own, which updates leave alone: the measures of the maker can be put there. Say so
+  range file of their own, which updates leave alone: the measures of the maker can be put there, as `socket`, how deep the pipe goes into the next one. Say so
   when exact cut lengths matter.
 - The same file has `ref`: the codes of the shop, for each size and fitting. They become the part
   numbers (`PartNo`) in the bill of materials and stand in the cut list. Once some are filled in, the answer

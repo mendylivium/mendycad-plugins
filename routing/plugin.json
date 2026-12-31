@@ -1,6 +1,6 @@
 {
   "name": "Routing",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "author": "Mendy CAD",
   "icon": "icons/pipe.png",
   "about": "Pipes with elbows, flanges, valves, tees, saddle clamps and reducers between the ports of an assembly. A route is a feature that follows the equipment it is connected to. Steel in ISO and ASME sizes, and glued PVC-U; with a library of parts to drag onto ports and a cut list.",
@@ -325,7 +325,8 @@
           "id": "valves",
           "label": "Valves",
           "kind": "points",
-          "about": "Click on the pipes of the route where valves go. Each comes with its two flanges, and keeps its distance from the nearer end of its pipe when the route changes."
+          "about": "Click on the pipes of the route where valves go, or drop them there from the library. Drag a point to move its valve along the pipe. Each comes with its two flanges, and keeps its distance from the nearer end of its pipe when the route changes.",
+          "makes": "valve"
         },
         {
           "id": "valve_type",
@@ -358,7 +359,8 @@
           "id": "tees",
           "label": "Tees",
           "kind": "points",
-          "about": "Click on the pipes of the route where branches start. The branch is a port: start the next route there."
+          "about": "Click on the pipes of the route where branches start, or drop tees there from the library. The branch is a port: start the next route there.",
+          "makes": "tee"
         },
         {
           "id": "branch_turn",
@@ -374,7 +376,8 @@
           "id": "branch_turns",
           "label": "Own angles",
           "kind": "text",
-          "about": "An angle for each tee, in the order of the list, with commas between them: 0, 90, -45. Empty: the Branch angle for all."
+          "about": "An angle for each tee, in the order of the list, with commas between them: 0, 90, -45. Empty: the Branch angle for all.",
+          "each": "tees"
         },
         {
           "id": "g_saddle",
@@ -388,7 +391,8 @@
           "id": "saddles",
           "label": "Saddle clamps",
           "kind": "points",
-          "about": "Click on the pipes of the route where they go. The branch is a port: start the next route there."
+          "about": "Click on the pipes of the route where they go. The branch is a port: start the next route there.",
+          "makes": "saddle"
         },
         {
           "id": "saddle_size",
@@ -459,7 +463,8 @@
           "id": "saddle_turns",
           "label": "Own angles",
           "kind": "text",
-          "about": "An angle for each clamp, in the order of the list, with commas between them: 0, 90, -45. Empty: the Branch angle for all."
+          "about": "An angle for each clamp, in the order of the list, with commas between them: 0, 90, -45. Empty: the Branch angle for all.",
+          "each": "saddles"
         },
         {
           "id": "g_shop",
@@ -476,7 +481,23 @@
           "max": 100000,
           "step": 500,
           "unit": "mm",
-          "about": "Longer pipes are made of several, plastic ones with couplings between them. 0: each in one piece. Pipes are often sold in 6000 mm."
+          "about": "Longer pipes are made of several. 0: each in one piece. Pipes are often sold in 6000 mm; one with a socket is that long with its socket."
+        },
+        {
+          "id": "joints",
+          "label": "Joints",
+          "kind": "choice",
+          "options": [
+            "Socket on the pipe",
+            "Coupling"
+          ],
+          "show": {
+            "standard": [
+              "PVC-U, PN16",
+              "PVC-U, PN10"
+            ]
+          },
+          "about": "Between two pipes of the stock length. Socket on the pipe: each pipe is glued into the socket the next one has from the factory. Coupling: two cut ends in a sleeve, as after a repair."
         },
         {
           "id": "gap",
@@ -1042,6 +1063,13 @@
         "inputs": {
           "type": "Gate valve",
           "size": "DN25 (1 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1053,6 +1081,13 @@
         "inputs": {
           "type": "Gate valve",
           "size": "DN40 (1 1/2 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1064,6 +1099,13 @@
         "inputs": {
           "type": "Gate valve",
           "size": "DN50 (2 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1075,6 +1117,13 @@
         "inputs": {
           "type": "Gate valve",
           "size": "DN80 (3 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1086,6 +1135,13 @@
         "inputs": {
           "type": "Gate valve",
           "size": "DN100 (4 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1097,6 +1153,13 @@
         "inputs": {
           "type": "Ball valve",
           "size": "DN25 (1 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1108,6 +1171,13 @@
         "inputs": {
           "type": "Ball valve",
           "size": "DN40 (1 1/2 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1119,6 +1189,13 @@
         "inputs": {
           "type": "Ball valve",
           "size": "DN50 (2 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1130,6 +1207,13 @@
         "inputs": {
           "type": "Ball valve",
           "size": "DN80 (3 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1141,6 +1225,13 @@
         "inputs": {
           "type": "Ball valve",
           "size": "DN100 (4 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1152,6 +1243,13 @@
         "inputs": {
           "type": "Check valve",
           "size": "DN25 (1 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1163,6 +1261,13 @@
         "inputs": {
           "type": "Check valve",
           "size": "DN40 (1 1/2 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1174,6 +1279,13 @@
         "inputs": {
           "type": "Check valve",
           "size": "DN50 (2 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1185,6 +1297,13 @@
         "inputs": {
           "type": "Check valve",
           "size": "DN80 (3 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1196,6 +1315,13 @@
         "inputs": {
           "type": "Check valve",
           "size": "DN100 (4 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1207,6 +1333,13 @@
         "inputs": {
           "type": "Tee",
           "size": "DN25 (1 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "tees",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1218,6 +1351,13 @@
         "inputs": {
           "type": "Tee",
           "size": "DN40 (1 1/2 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "tees",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1229,6 +1369,13 @@
         "inputs": {
           "type": "Tee",
           "size": "DN50 (2 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "tees",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1240,6 +1387,13 @@
         "inputs": {
           "type": "Tee",
           "size": "DN80 (3 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "tees",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1251,6 +1405,13 @@
         "inputs": {
           "type": "Tee",
           "size": "DN100 (4 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "tees",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1608,6 +1769,13 @@
           "glued_type": "Tee",
           "standard": "PVC-U, PN16",
           "glued_size": "d20"
+        },
+        "into": {
+          "command": "route",
+          "input": "tees",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1620,6 +1788,13 @@
           "glued_type": "Tee",
           "standard": "PVC-U, PN16",
           "glued_size": "d32"
+        },
+        "into": {
+          "command": "route",
+          "input": "tees",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1632,6 +1807,13 @@
           "glued_type": "Tee",
           "standard": "PVC-U, PN16",
           "glued_size": "d50"
+        },
+        "into": {
+          "command": "route",
+          "input": "tees",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1644,6 +1826,13 @@
           "glued_type": "Tee",
           "standard": "PVC-U, PN16",
           "glued_size": "d63"
+        },
+        "into": {
+          "command": "route",
+          "input": "tees",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1656,6 +1845,13 @@
           "glued_type": "Tee",
           "standard": "PVC-U, PN16",
           "glued_size": "d110"
+        },
+        "into": {
+          "command": "route",
+          "input": "tees",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1668,6 +1864,13 @@
           "glued_type": "Ball valve",
           "standard": "PVC-U, PN16",
           "glued_size": "d20"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1680,6 +1883,13 @@
           "glued_type": "Ball valve",
           "standard": "PVC-U, PN16",
           "glued_size": "d32"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1692,6 +1902,13 @@
           "glued_type": "Ball valve",
           "standard": "PVC-U, PN16",
           "glued_size": "d50"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1704,6 +1921,13 @@
           "glued_type": "Ball valve",
           "standard": "PVC-U, PN16",
           "glued_size": "d63"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -1716,6 +1940,13 @@
           "glued_type": "Ball valve",
           "standard": "PVC-U, PN16",
           "glued_size": "d110"
+        },
+        "into": {
+          "command": "route",
+          "input": "valves",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {

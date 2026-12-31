@@ -50,6 +50,8 @@ pub struct Glue {
     pub tee: Socket,
     /// Between two pipes in a coupling.
     pub rib: f64,
+    /// How deep the socket at the end of a pipe is.
+    pub socket: f64,
     /// The flange its adapter is bolted to; none is made for some sizes.
     pub flange: Option<&'static str>,
     /// To the stop at the inlet and at the outlet, outside, height.
@@ -205,7 +207,9 @@ pub fn range(text: &str) -> Result<Vec<Size>, String> {
             None => &SIZES[0],
         };
         let valve = if r["valve"].is_null() { None } else { list("valve", 4)?.try_into().ok() };
-        let glue = Glue { elbow90: socket("elbow90")?, elbow45: socket("elbow45")?, tee: socket("tee")?, rib: one("rib")?, flange, valve, density, codes: codes(&v["ref"][name]) };
+        // (Not in the files of users from before there was one.)
+        let deep = r["socket"].as_f64().filter(|x| *x > 0.0).unwrap_or((0.6 * od + 23.0).round());
+        let glue = Glue { elbow90: socket("elbow90")?, elbow45: socket("elbow45")?, tee: socket("tee")?, rib: one("rib")?, socket: deep, flange, valve, density, codes: codes(&v["ref"][name]) };
         let stop = glue.elbow90.stop;
         out.push(Size { dn: name, nps: name, iso: (od, pn16), asme: (od, pn10, 0.0), long: stop, short: stop, tee: glue.tee.stop, cap: glue.tee.depth(), reducer: glue.rib, pn16: like.pn16, class150: like.class150, valve: (0.0, 0.0), glue: Some(glue) });
     }

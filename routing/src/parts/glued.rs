@@ -120,6 +120,54 @@ pub fn coupling(p: &Pipe) -> Result<Part, String> {
     })
 }
 
+/// How far a pipe is wider than itself in its own socket, inside and
+/// outside, and how long the cone behind that is.
+fn bell(p: &Pipe) -> (f64, f64, f64) {
+    let (loose, thick) = (0.15, 0.95 * p.wall());
+    (loose, loose + thick, 2.2 * (loose + thick))
+}
+
+/// From the mouth of the socket of a pipe to where it is a plain pipe.
+pub fn flared(p: &Pipe) -> f64 {
+    p.glue().map_or(0.0, |g| g.socket + bell(p).2)
+}
+
+/// A pipe with a socket, as it is sold: from the mouth of that to the other
+/// end, which has a chamfer to go into the next one. `length` is all of it.
+pub fn socketed(p: &Pipe, length: f64) -> Result<Part, String> {
+    let g = glue(p)?;
+    let (r, e, deep) = (p.od() / 2.0, p.wall(), g.socket);
+    let (inside, outside, cone) = bell(p);
+    // Of 15°, up to half of the wall.
+    let (less, long) = (e / 2.0, e / 2.0 / 15f64.to_radians().tan());
+    if length < deep + cone + long + 1.0 {
+        return Err(format!("A pipe of {} mm is too short for its socket.", round(length)));
+    }
+    let o = rounded(&[
+        [0.0, r + inside, 0.0],
+        [0.0, r + outside, 0.0],
+        [deep, r + outside, 0.0],
+        [deep + cone, r, 0.0],
+        [length - long, r, 0.0],
+        [length, r - less, 0.0],
+        [length, r - e, 0.0],
+        [deep + cone, r - e, 0.0],
+        [deep, r + inside, 0.0],
+    ]);
+    let mut steps = turn("Pipe", Axis::X(0.0), &o, false).to_vec();
+    steps.push(color(GREY));
+    Ok(Part { name: format!("Pipe with socket {} L{}", p.full(), round((length * 100.0).round() / 100.0)), steps, ports: vec![], along: Along::X, length, code: p.code("pipe", "") })
+}
+
+/// What a pipe with a socket weighs.
+pub fn weight(p: &Pipe, length: f64) -> f64 {
+    let (inside, outside, _) = bell(p);
+    let r = p.od() / 2.0;
+    let ring = |out: f64, bore: f64| std::f64::consts::PI * (out * out - bore * bore);
+    let more = ring(r + outside, r + inside) - ring(r, r - p.wall());
+    mass(p, length) + p.glue().map_or(0.0, |g| g.density * more * (g.socket + bell(p).2 / 2.0))
+}
+
 pub fn cap(p: &Pipe) -> Result<Part, String> {
     let g = glue(p)?;
     let (r, (long, high)) = (g.elbow90.out / 2.0, bead(&g.elbow90));

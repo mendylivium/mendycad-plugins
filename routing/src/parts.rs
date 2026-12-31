@@ -54,6 +54,13 @@ pub struct Part {
     pub code: Option<&'static str>,
 }
 
+impl Part {
+    /// This far along it, in its own axes.
+    pub fn along(&self, l: f64) -> V {
+        if matches!(self.along, Along::Z) { [0.0, 0.0, l] } else { [l, 0.0, 0.0] }
+    }
+}
+
 /// A part in the assembly.
 #[derive(Clone, Debug)]
 pub struct Placed {
@@ -114,7 +121,7 @@ impl Placed {
         }
         if let Some((l, _)) = self.cut {
             // Along the way of the flow, for labels and lengths on drawings.
-            args["run"] = json!([[0.0, 0.0, 0.0], [0.0, 0.0, round(l)]]);
+            args["run"] = json!([[0.0, 0.0, 0.0], self.part.along(round(l))]);
             (properties["Size"], properties["Length"]) = (json!(self.size), json!(format!("{}", (l * 10.0).round() / 10.0)));
         }
         if properties.as_object().is_some_and(|p| !p.is_empty()) {

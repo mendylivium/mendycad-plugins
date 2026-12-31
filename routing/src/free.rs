@@ -74,6 +74,14 @@ fn same(kept: &Value, p: &Value) -> bool {
     kept["id"].is_u64() && kept["id"] == p["on"]["id"] && vector(&kept["from"]).zip(vector(&p["on"]["point"])).is_some_and(|(a, b)| dist(a, b) < 1e-3)
 }
 
+/// The points that a port was found for, for Mendy to keep and to show in
+/// place of the click: null where the point is as it was picked.
+pub fn found(picked: &Value, now: &Value, key: &str) -> Value {
+    let on = |p: &Value| json!({"on": {"id": p["on"]["id"], "port": p["on"]["port"]}});
+    let both = picked[key].as_array().into_iter().flatten().zip(now[key].as_array().into_iter().flatten());
+    both.map(|(p, q)| if p["on"]["port"] != q["on"]["port"] { on(q) } else { Value::Null }).collect()
+}
+
 /// The points `which` of the input `key`, each a port now if it was only on
 /// a part with ports.
 pub fn take(request: &Value, i: &Value, own: Option<u64>, data: &Value, key: &str, around: &Around) -> Taken {

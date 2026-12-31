@@ -101,6 +101,41 @@ fn valves_and_tees_split_the_pipe() {
     assert!(route(&i).err().unwrap().contains("does not fit"));
 }
 
+/// A valve or a tee from the library, dropped on a pipe of the route.
+#[test]
+fn what_is_dropped_on_a_pipe_goes_in_it() {
+    let dropped = |at: V, inputs: Value| json!({"kind": "free", "point": at, "item": {"id": "x", "inputs": inputs}});
+    let mut i = json!({"points": [free([0.0; 3]), free([3000.0, 0.0, 0.0])], "size": "DN50", "auto": false, "valve_type": "Gate valve",
+        "valves": [free([500.0, 0.0, 0.0]), dropped([1200.0, 0.0, 0.0], json!({"type": "Ball valve", "size": "DN50 (2 in)"}))],
+        "tees": [dropped([2200.0, 0.0, 0.0], json!({"type": "Tee", "size": "DN80 (3 in)"}))]});
+    let r = route(&i).unwrap();
+    joined(&r);
+    let name = |r: &Route, t: &str| r.pieces.iter().find(|p| p.tag == t).unwrap().part.name.clone();
+    assert!(name(&r, "valve1").starts_with("Gate") && name(&r, "valve2").starts_with("Ball"), "{} {}", name(&r, "valve1"), name(&r, "valve2"));
+    assert_eq!(r.pieces.iter().filter(|p| p.cut.is_some()).count(), 4);
+    // The pipe gives the size, and it is said; only where it is another.
+    let told: Vec<&String> = r.notes.iter().filter(|n| n.contains("size of the pipe")).collect();
+    assert_eq!(told, ["Warning: Tee 1 is made in the size of the pipe, DN50, not in DN80"]);
+    // Glued ones do not go in steel, nor these in plastic.
+    i["valves"] = json!([dropped([1200.0, 0.0, 0.0], json!({"glued_type": "Ball valve", "standard": "PVC-U, PN16", "glued_size": "d63"}))]);
+    assert!(route(&i).err().unwrap().contains("this ball valve is for glued pipe, and the route is steel"));
+    (i["standard"], i["glued_size"], i["tees"]) = (json!("PVC-U, PN16"), json!("d63"), json!([]));
+    let r = route(&i).unwrap();
+    assert!(name(&r, "valve1").contains("d63") && !r.notes.iter().any(|n| n.contains("size of the pipe")), "{} {:?}", name(&r, "valve1"), r.notes);
+}
+
+/// A pipe is not longer than its place, wherever a valve was dropped.
+#[test]
+fn no_pipe_runs_into_a_valve() {
+    for x in [900.123456, 947.73777, 1000.9999, 1319.50049] {
+        let i = json!({"points": [free([0.0; 3]), free([2600.0, 0.0, 0.0])], "standard": "PVC-U, PN16", "glued_size": "d110", "auto": false, "valves": [free([x, 0.0, 0.0])]});
+        let free = 2600.0 - route(&i).unwrap().length();
+        let taken = parts::glued::valve_reach(&sized("d110", Standard::Pvc(16)).unwrap()).unwrap();
+        let more = free - taken[0] - taken[1];
+        assert!((0.0..0.0021).contains(&(more + 1e-9)), "{x}: {more}");
+    }
+}
+
 #[test]
 fn ports_of_other_sizes_get_reducers() {
     let i = json!({"points": [port([0.0; 3], [1.0, 0.0, 0.0], "DN80", "flange"), port([1500.0, 0.0, 0.0], [-1.0, 0.0, 0.0], "DN40", "pipe")], "size": "DN50", "auto": true});
@@ -308,6 +343,54 @@ fn stops_meet(r: &Route) {
     }
 }
 
+/// Each pipe with a socket has the end of the one before it in that, at the
+/// bottom of the socket; and none is longer than what is sold.
+fn pipes_go_into_each_other(r: &Route, stock: f64) -> usize {
+    let bell = r.pipe.glue().unwrap().socket;
+    let pipes: Vec<&Placed> = r.pieces.iter().filter(|p| p.cut.is_some()).collect();
+    let mut n = 0;
+    for p in &pipes {
+        let (l, kg) = p.cut.unwrap();
+        if !p.part.name.starts_with("Pipe with socket") {
+            assert!(l <= stock - crate::parts::glued::flared(&r.pipe) + 1e-3, "its socket is sawn off: {l}");
+            continue;
+        }
+        n += 1;
+        assert!(l <= stock + 1e-3 && kg > crate::parts::mass(&r.pipe, l) * 1.0001);
+        let bottom = add(p.at, p.u, bell);
+        let before = pipes.iter().filter(|q| dot(q.u, p.u) > 0.999 && dist(add(q.at, q.u, q.cut.unwrap().0), bottom) < 0.01).count();
+        assert_eq!(before, 1, "{} at {:?}", p.tag, p.at);
+    }
+    n
+}
+
+/// 28 m of pipe with sockets, as they are sold in 6 m.
+#[test]
+fn a_long_line_of_pipes_with_sockets() {
+    for (size, bell) in [("d63", 61.0), ("d110", 89.0)] {
+        let i = json!({"points": [free([0.0; 3]), free([28000.0, 0.0, 0.0])], "standard": "PVC-U, PN10", "glued_size": size, "auto": false, "stock": 6000, "joints": "Socket on the pipe"});
+        let r = route(&i).unwrap();
+        assert_eq!((r.pipe.glue().unwrap().socket, r.pieces.len(), pipes_go_into_each_other(&r, 6000.0)), (bell, 5, 4));
+        // All but the first and the last are one article.
+        let names: Vec<&str> = r.pieces.iter().map(|p| p.part.name.as_str()).collect();
+        assert!(names[1] == names[2] && names[2] == names[3] && names[1].ends_with(" L6000"), "{names:?}");
+        let end = r.pieces.last().unwrap();
+        assert!(dist(add(end.at, end.u, end.cut.unwrap().0), [28000.0, 0.0, 0.0]) < 1e-3);
+        assert_eq!(end.port("end"), (add(end.at, end.u, end.cut.unwrap().0), [1.0, 0.0, 0.0]));
+        // Its line on drawings is all of it.
+        let s = end.step("en-US", None);
+        assert!((s["args"]["run"][1][0].as_f64().unwrap() - end.cut.unwrap().0).abs() < 0.01 && s["args"]["run"][1][2] == 0.0);
+    }
+    // A range from before there were sockets has a usual one.
+    let mut v: Value = serde_json::from_str(sizes::RANGE).unwrap();
+    v["sizes"].as_array_mut().unwrap().iter_mut().for_each(|s| s["socket"] = json!(0));
+    assert_eq!(sizes::range(&v.to_string()).unwrap().iter().find(|s| s.dn == "d110").unwrap().glue.unwrap().socket, 89.0);
+    // One piece needs no joint; a stock no longer than its socket is refused.
+    let one = |stock: f64| route(&json!({"points": [free([0.0; 3]), free([2000.0, 0.0, 0.0])], "standard": "PVC-U, PN10", "glued_size": "d110", "auto": false, "stock": stock, "joints": "Socket on the pipe"}));
+    assert_eq!(one(6000.0).unwrap().pieces.len(), 1);
+    assert!(one(250.0).err().unwrap().contains("too short"));
+}
+
 #[test]
 fn glued_pipes_reach_the_stops() {
     let ends = |a: &str, b: &str| json!([port([0.0; 3], UP, a, "flange"), port([1500.0, 700.0, 900.0], [-1.0, 0.0, 0.0], b, "flange")]);
@@ -320,6 +403,13 @@ fn glued_pipes_reach_the_stops() {
             let count = |n: &str| r.pieces.iter().filter(|p| p.part.name.starts_with(n)).count();
             assert_eq!((count("Flange adapter"), count("Bolt set")), (2, 2));
             assert!(count("Coupling") > 0 && cut(&r).iter().all(|c| *c >= 44.0 && *c <= 400.0), "{:?}", cut(&r));
+            // The same with sockets on the pipes: no couplings, and as long.
+            let mut j = i.clone();
+            j["joints"] = json!("Socket on the pipe");
+            let s = route(&j).unwrap_or_else(|e| panic!("{a} {b} {size}: {e}"));
+            stops_meet(&s);
+            pipes_go_into_each_other(&s, 400.0);
+            assert!(!s.told().contains("Warning") && s.pieces.iter().all(|p| !p.part.name.starts_with("Coupling")), "{a} {b} {size} {solution}: {}", s.told());
         }
     }
     // Nothing is made of what is not sold.
@@ -538,13 +628,21 @@ fn a_flange_lies_flat_on_its_port() {
 #[test]
 fn joints_make_room_for_clamps() {
     let sites: Vec<f64> = (0..20).map(|n| 500.0 + 1375.0 * n as f64).collect();
-    for branch in ["d32", "Automatic"] {
-        let i = json!({"points": [free([0.0; 3]), free([28000.0, 0.0, 0.0])], "standard": "PVC-U, PN10", "glued_size": "d63", "auto": false, "stock": 6000,
+    for (branch, socket) in [("d32", false), ("Automatic", false), ("d32", true)] {
+        let mut i = json!({"points": [free([0.0; 3]), free([28000.0, 0.0, 0.0])], "standard": "PVC-U, PN10", "glued_size": "d63", "auto": false, "stock": 6000,
             "saddles": sites.iter().map(|x| free([*x, 0.0, 0.0])).collect::<Vec<_>>(), "glued_saddle": branch});
+        if socket {
+            i["joints"] = json!("Socket on the pipe");
+        }
         let r = route(&i).unwrap();
         stops_meet(&r);
         let along = |tag: &str| -> Vec<(f64, f64)> { r.pieces.iter().filter(|p| p.tag.starts_with(tag)).map(|p| (p.at[0], p.at[0] + p.part.length)).collect() };
-        let (clamps, joints) = (along("saddle"), along("coupling"));
+        let (clamps, mut joints) = (along("saddle"), along("coupling"));
+        if socket {
+            assert!(joints.is_empty() && pipes_go_into_each_other(&r, 6000.0) > 0);
+            let long = crate::parts::glued::flared(&r.pipe);
+            joints = r.pieces.iter().filter(|p| p.part.name.starts_with("Pipe with socket")).map(|p| (p.at[0], p.at[0] + long)).collect();
+        }
         assert!(clamps.len() == 20 && joints.len() >= 4);
         for (c, x) in clamps.iter().zip(&sites) {
             assert!(((c.0 + c.1) / 2.0 - x).abs() < 1e-6, "moved from {x} to {c:?}");
