@@ -85,6 +85,7 @@ pub fn elbow(p: &Pipe, angle: f64) -> Result<Part, String> {
         ports: vec![socket("in", [0.0; 3], [-1.0, 0.0, 0.0], p), socket("out", [k.stop * (1.0 + c), 0.0, k.stop * s], [c, 0.0, s], p)],
         along: Along::X,
         length: k.stop,
+        code: p.code(if half { "elbow45" } else { "elbow90" }, ""),
     })
 }
 
@@ -97,6 +98,7 @@ pub fn tee(p: &Pipe) -> Result<Part, String> {
         ports: vec![socket("in", [0.0; 3], [-1.0, 0.0, 0.0], p), socket("out", [2.0 * k.stop, 0.0, 0.0], [1.0, 0.0, 0.0], p), socket("branch", [k.stop, 0.0, k.stop], [0.0, 0.0, 1.0], p)],
         along: Along::X,
         length: 2.0 * k.stop,
+        code: p.code("tee", ""),
     })
 }
 
@@ -114,6 +116,7 @@ pub fn coupling(p: &Pipe) -> Result<Part, String> {
         ports: vec![socket("in", [0.0; 3], [-1.0, 0.0, 0.0], p), socket("out", [g.rib, 0.0, 0.0], [1.0, 0.0, 0.0], p)],
         along: Along::X,
         length: g.rib,
+        code: p.code("coupling", ""),
     })
 }
 
@@ -124,7 +127,7 @@ pub fn cap(p: &Pipe) -> Result<Part, String> {
     let o = rounded(&[[0.0, 0.0, 0.0], [0.0, p.od() / 2.0, 0.0], [-deep, p.od() / 2.0, 0.0], [-deep, high, 0.7], [long - deep, high, 0.7], [long - deep, r, 0.0], [thick, r, thick], [thick, 0.0, 0.0]]);
     let mut steps = turn("Cap", Axis::X(0.0), &o, false).to_vec();
     steps.push(color(GREY));
-    Ok(Part { name: format!("Cap {}", p.full()), steps, ports: vec![socket("in", [0.0; 3], [-1.0, 0.0, 0.0], p)], along: Along::X, length: thick })
+    Ok(Part { name: format!("Cap {}", p.full()), steps, ports: vec![socket("in", [0.0; 3], [-1.0, 0.0, 0.0], p)], along: Along::X, length: thick, code: p.code("cap", "") })
 }
 
 /// A bush in a socket of the large size, from its stop on: the smaller pipe
@@ -139,7 +142,7 @@ pub fn bush(large: &Pipe, small: &Pipe) -> Result<Part, String> {
     let o = rounded(&[[0.0, b, 0.0], [0.0, ro, 0.0], [deep, ro, 0.0], [deep, ri, 0.0], [stop, ri, 0.0], [stop, b, 0.0]]);
     let mut steps = turn("Bush", Axis::X(0.0), &o, false).to_vec();
     steps.push(color(GREY));
-    Ok(Part { name: format!("Reducing bush PVC-U {} to {}", large.label(), small.label()), steps, ports: vec![socket("small", [stop, 0.0, 0.0], [1.0, 0.0, 0.0], small)], along: Along::X, length: stop })
+    Ok(Part { name: format!("Reducing bush PVC-U {} to {}", large.label(), small.label()), steps, ports: vec![socket("small", [stop, 0.0, 0.0], [1.0, 0.0, 0.0], small)], along: Along::X, length: stop, code: large.code("bush", small.label()) })
 }
 
 /// A coupling of two sizes: from the stop of the small pipe to that of the
@@ -162,6 +165,7 @@ pub fn reducer(large: &Pipe, small: &Pipe) -> Result<Part, String> {
         ports: vec![socket("small", [0.0; 3], [-1.0, 0.0, 0.0], small), socket("large", [rib, 0.0, 0.0], [1.0, 0.0, 0.0], large)],
         along: Along::X,
         length: rib,
+        code: large.code("reducer", small.label()),
     })
 }
 
@@ -195,6 +199,7 @@ pub fn adapter(p: &Pipe) -> Result<Part, String> {
         ports: vec![Port { name: "face", at: [0.0; 3], out: [-1.0, 0.0, 0.0], size: dn, kind: "flange" }, socket("pipe", [g.rib, 0.0, 0.0], [1.0, 0.0, 0.0], p)],
         along: Along::X,
         length: g.rib,
+        code: p.code("flange", ""),
     })
 }
 
@@ -235,5 +240,6 @@ pub fn valve(p: &Pipe) -> Result<Part, String> {
         ports: vec![socket("in", [0.0; 3], [-1.0, 0.0, 0.0], p), socket("out", [a + b, 0.0, 0.0], [1.0, 0.0, 0.0], p)],
         along: Along::Up,
         length: a + b,
+        code: p.code("valve", ""),
     })
 }

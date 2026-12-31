@@ -8,6 +8,7 @@ pub mod path;
 pub mod sizes;
 mod free;
 mod glue;
+mod words;
 
 use parts::{Kind, Part, Placed, Valve, round, side};
 use path::{V, add, cuts, dist, dot, sub, unit};
@@ -16,11 +17,15 @@ use sizes::{Pipe, SIZES, Standard};
 
 pub fn answer(request: &Value, ask: &mut dyn FnMut(Value) -> Value) -> Value {
     let i = &request["inputs"];
+    if let Some(k) = request["keep_dir"].as_str() {
+        let _ = sizes::KEEP.set(k.into());
+    }
     let done = match request["command"].as_str().unwrap_or_default() {
         "route" => route_of(request).map(|(r, ends)| {
-            let mut e = edit(&r.pieces, r.told());
+            let mut e = edit(request, &r.pieces, r.told());
             e["edit"]["data"] = r.data.clone();
             e["edit"]["data"]["ends"] = ends;
+            network(request, &mut e);
             // Where the points of valves and tees are now.
             for k in ["valves", "tees", "saddles"] {
                 e["edit"]["inputs"][k] = r.data[k].as_array().into_iter().flatten().map(|m| m["now"].clone()).collect();
@@ -30,14 +35,17 @@ pub fn answer(request: &Value, ask: &mut dyn FnMut(Value) -> Value) -> Value {
         "fitting" => {
             let t = free::take(request, i, request["feature"]["id"].as_u64(), &request["data"], "at", &Around::default());
             fitting(&t.inputs).map(|(p, told)| {
-                let mut e = edit(&p, t.notes.iter().fold(told, |a, n| format!("{a}. {n}")));
+                let notes = t.notes.into_iter().chain(codes(&p, standard(&t.inputs)));
+                let mut e = edit(request, &p, notes.fold(words::name(&told, text(request, "language")), |a, n| format!("{a}. {n}")));
                 e["edit"]["data"] = json!({"ends": t.kept});
+                network(request, &mut e);
                 e
             })
         }
         "equipment" => equipment(request),
         "check" => check(request, ask),
         "cutlist" => cut_list(request),
+        "range" => own_range(),
         "list" => Ok(panel(request)),
         c => Err(format!("There is no command {c}.")),
     };
@@ -50,11 +58,57 @@ fn route_of(request: &Value) -> Result<(Route, Value), String> {
     let t = free::take(request, &request["inputs"], request["feature"]["id"].as_u64(), &request["data"], "points", &around);
     let mut r = route_in(&t.inputs, &around)?;
     r.notes.extend(t.notes);
+    r.notes.extend(codes(&r.pieces, r.pipe.standard));
     Ok((r, t.kept))
 }
 
-fn edit(pieces: &[Placed], told: String) -> Value {
-    json!({"ok": true, "message": told, "edit": {"steps": pieces.iter().map(Placed::step).collect::<Vec<_>>()}})
+fn edit(request: &Value, pieces: &[Placed], told: String) -> Value {
+    let (language, group) = (text(request, "language"), group(request));
+    json!({"ok": true, "message": told, "edit": {"steps": pieces.iter().map(|p| p.step(language, group)).collect::<Vec<_>>()}})
+}
+
+/// The network the parts go into. None: it is not said, and a group the
+/// user put them in by hand stays; empty, once it was said: none again.
+fn group(request: &Value) -> Option<&str> {
+    let now = text(&request["inputs"], "network").trim();
+    (!now.is_empty() || !text(&request["data"], "network").is_empty()).then_some(now)
+}
+
+fn network(request: &Value, e: &mut Value) {
+    e["edit"]["data"]["network"] = json!(text(&request["inputs"], "network").trim());
+}
+
+/// What is to be told of the shop's codes, if the user has given any.
+fn codes(pieces: &[Placed], standard: Standard) -> Vec<String> {
+    let Some(list) = sizes::all(standard).ok().filter(|l| sizes::coded(l)) else { return vec![] };
+    let mut none: Vec<&str> = pieces.iter().filter(|p| p.part.code == Some("")).map(|p| article(&p.part.name)).collect();
+    none.sort();
+    none.dedup();
+    let mut out: Vec<String> = sizes::doubled(list).into_iter().map(|d| format!("Warning: {d}")).collect();
+    if !none.is_empty() {
+        out.push(format!("Warning: no reference in the range for {}", none.join(", ")));
+    }
+    out
+}
+
+/// A pipe is one article in every length.
+fn article(name: &str) -> &str {
+    if name.starts_with("Pipe ") { name.split(" L").next().unwrap_or(name) } else { name }
+}
+
+/// The range file of the user, made if it is not there yet.
+fn own_range() -> Result<Value, String> {
+    let file = sizes::own_range().ok_or("Mendy CAD 0.21.8 or later is needed for a range file of your own.")?;
+    let bad = |e: std::io::Error| format!("{} could not be written: {e}", file.display());
+    if !file.is_file() {
+        std::fs::create_dir_all(file.parent().unwrap_or(&file)).map_err(bad)?;
+        std::fs::write(&file, sizes::RANGE).map_err(bad)?;
+    }
+    let state = match sizes::all(Standard::Pvc(16)) {
+        Err(e) => return Err(format!("{e}\nDelete the file to start again from the one that came with Routing.")),
+        Ok(l) => sizes::doubled(l).iter().map(|d| format!("\nWarning: {d}.")).collect::<String>(),
+    };
+    Ok(json!({"ok": true, "message": format!("The PVC-U range, yours to change: the references of your shop, and the measures of the maker. Updates of Routing leave it alone. Routes read it the next time they are made.{state}"), "files": [file]}))
 }
 
 fn vector(v: &Value) -> Option<V> {
@@ -717,6 +771,7 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
                 }
                 let mut placed = Placed::new(format!("pipe{bits}"), p, add(*from, *u, a), *u, side(*u, 0.0));
                 placed.cut = Some((one, parts::mass(&pipe, one)));
+                placed.size = pipe.short();
                 pieces.push(placed);
             }
             (at, before) = (*next, gap);
@@ -933,8 +988,8 @@ fn equipment(request: &Value) -> Result<Value, String> {
     let tag = (1..).map(|n| format!("equipment{n}")).find(|t| !used.contains(&t.as_str())).unwrap_or_default();
     let (u, up) = (path::turned([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], i["turn"].as_f64().unwrap_or(0.0)), [0.0, 1.0, 0.0]);
     let placed = Placed::new(tag, part, [0.0; 3], u, path::cross(u, up));
-    let name = placed.part.name.clone();
-    let mut step = placed.step();
+    let name = words::name(&placed.part.name, text(request, "language"));
+    let mut step = placed.step(text(request, "language"), group(request));
     // It stands on the point.
     step["args"]["position"] = json!(add(at, up, placed.part.length));
     step["args"]["fixed"] = json!(false);
@@ -959,11 +1014,15 @@ fn check(request: &Value, ask: &mut dyn FnMut(Value) -> Value) -> Result<Value, 
     Ok(json!({"ok": true, "message": told}))
 }
 
+/// Its name, and the shop's code.
+type Article = (String, &'static str);
+
 /// What the features of the document are made of now.
 struct Made {
     name: String,
-    pipes: Vec<(String, f64, f64)>,
-    others: Vec<String>,
+    /// Article, cut length, mass.
+    pipes: Vec<(Article, f64, f64)>,
+    others: Vec<Article>,
     error: Option<String>,
 }
 
@@ -976,14 +1035,15 @@ fn made(request: &Value) -> Vec<Made> {
             Some("fitting") => fitting(&free::take(request, &f["inputs"], f["id"].as_u64(), &f["data"], "at", &Around::default()).inputs).map_or_else(|e| (vec![], Some(e)), |r| (r.0, None)),
             _ => continue,
         };
-        let pipes = pieces.iter().filter_map(|p| Some((p.part.name.split(" L").next()?.to_string(), p.cut?.0, p.cut?.1))).collect();
-        let others = pieces.iter().filter(|p| p.cut.is_none()).map(|p| p.part.name.clone()).collect();
+        let one = |p: &Placed| (words::name(article(&p.part.name), text(request, "language")), p.part.code.unwrap_or_default());
+        let pipes = pieces.iter().filter_map(|p| Some((one(p), p.cut?.0, p.cut?.1))).collect();
+        let others = pieces.iter().filter(|p| p.cut.is_none()).map(one).collect();
         out.push(Made { name, pipes, others, error });
     }
     out
 }
 
-fn counted(names: impl Iterator<Item = String>) -> Vec<(String, usize)> {
+fn counted(names: impl Iterator<Item = Article>) -> Vec<(Article, usize)> {
     let mut all = std::collections::BTreeMap::new();
     names.for_each(|n| *all.entry(n).or_insert(0) += 1);
     all.into_iter().collect()
@@ -1000,11 +1060,11 @@ fn cut_list(request: &Value) -> Result<Value, String> {
         return Ok(json!({"ok": true, "message": "There are no routes in this assembly."}));
     }
     let cell = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-    let mut t = String::from("Route,Item,Quantity,Cut length (mm),Mass (kg)\r\n");
+    let mut t = String::from("Route,Item,Quantity,Cut length (mm),Mass (kg),Reference\r\n");
     let (mut length, mut mass) = (0.0, 0.0);
     for m in &all {
         // Pipes cut alike are one row.
-        let mut rows: Vec<(String, f64, f64, usize)> = vec![];
+        let mut rows: Vec<(Article, f64, f64, usize)> = vec![];
         for (n, l, kg) in &m.pipes {
             length += l;
             mass += kg;
@@ -1015,13 +1075,13 @@ fn cut_list(request: &Value) -> Result<Value, String> {
         }
         rows.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
         for (n, l, kg, q) in rows {
-            t += &format!("{},{},{q},{},{}\r\n", cell(&m.name), cell(&n), tidy(l, 1), tidy(kg * q as f64, 2));
+            t += &format!("{},{},{q},{},{},{}\r\n", cell(&m.name), cell(&n.0), tidy(l, 1), tidy(kg * q as f64, 2), cell(n.1));
         }
         for (n, q) in counted(m.others.iter().cloned()) {
-            t += &format!("{},{},{q},,\r\n", cell(&m.name), cell(&n));
+            t += &format!("{},{},{q},,,{}\r\n", cell(&m.name), cell(&n.0), cell(n.1));
         }
     }
-    t += &format!("Total pipe,,,{},{}\r\n", tidy(length, 1), tidy(mass, 2));
+    t += &format!("Total pipe,,,{},{},\r\n", tidy(length, 1), tidy(mass, 2));
     let name = "Cut List.csv";
     // (With its mark, so that spreadsheets read the ° right.)
     std::fs::write(std::path::Path::new(text(request, "work_dir")).join(name), format!("\u{feff}{t}")).map_err(|e| format!("The cut list could not be written: {e}"))?;
@@ -1029,6 +1089,7 @@ fn cut_list(request: &Value) -> Result<Value, String> {
 }
 
 fn panel(request: &Value) -> Value {
+    let told = |a: &Article| if a.1.is_empty() { a.0.clone() } else { format!("{} · {}", a.0, a.1) };
     let mut items = vec![];
     for (n, m) in made(request).into_iter().enumerate() {
         items.push(json!({"kind": "heading", "text": m.name}));
@@ -1037,12 +1098,12 @@ fn panel(request: &Value) -> Value {
             continue;
         }
         if !m.pipes.is_empty() {
-            let mut rows: Vec<Value> = m.pipes.iter().map(|(p, l, _)| json!([p, tidy(*l, 1)])).collect();
+            let mut rows: Vec<Value> = m.pipes.iter().map(|(p, l, _)| json!([told(p), tidy(*l, 1)])).collect();
             rows.push(json!(["Total", tidy(m.pipes.iter().map(|p| p.1).sum(), 1)]));
             items.push(json!({"kind": "table", "id": format!("pipes{n}"), "columns": ["Pipe", "Cut length, mm"], "rows": rows}));
         }
         if !m.others.is_empty() {
-            let rows: Vec<Value> = counted(m.others.into_iter()).into_iter().map(|(n, q)| json!([n, q])).collect();
+            let rows: Vec<Value> = counted(m.others.into_iter()).into_iter().map(|(n, q)| json!([told(&n), q])).collect();
             items.push(json!({"kind": "table", "id": format!("others{n}"), "columns": ["Fitting", "Quantity"], "rows": rows}));
         }
     }

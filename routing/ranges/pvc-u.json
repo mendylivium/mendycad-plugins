@@ -6,7 +6,8 @@
     "elbow90, elbow45, tee: from the center to where the pipe stops, from the center to the mouth of the socket, outside of the socket.",
     "rib: between the two pipes in a coupling, and before the pipe in a flange adapter.",
     "flange: the PN16 flange the adapter of this size is bolted to.",
-    "valve: a true union ball valve, from its center to the stop at the inlet and at the outlet, outside of its nuts, height to the top of the handle. Not all makers agree on these."
+    "valve: a true union ball valve, from its center to the stop at the inlet and at the outlet, outside of its nuts, height to the top of the handle. Not all makers agree on these.",
+    "ref: at the end, the codes of the shop you buy from, for each size and fitting. They become the part numbers in the bill of materials; an empty one is told. Where the two pressures have their own: {\"PN10\": \"...\", \"PN16\": \"...\"}. reducer and bush: to the smaller size. saddle: by its branch. flange: the adapter with its flange."
   ],
   "density": 1.4e-6,
   "sizes": [
@@ -23,5 +24,166 @@
     {"size": "d125", "outside": 125, "PN10": 4.8, "PN16": 7.4, "elbow90": [66, 135, 145], "elbow45": [27, 96, 145], "tee": [66, 135, 145], "rib": 5},
     {"size": "d140", "outside": 140, "PN10": 5.4, "PN16": 8.3, "elbow90": [72, 149, 162], "elbow45": [30, 107, 162], "tee": [72, 149, 162], "rib": 5},
     {"size": "d160", "outside": 160, "PN10": 6.2, "PN16": 9.5, "elbow90": [81, 167, 185], "elbow45": [34, 121, 185], "tee": [81, 167, 188], "rib": 5, "flange": "DN150"}
-  ]
+  ],
+  "ref": {
+    "d16": {
+      "pipe": {"PN16": ""},
+      "elbow90": "",
+      "elbow45": "",
+      "tee": "",
+      "coupling": "",
+      "cap": "",
+      "valve": ""
+    },
+    "d20": {
+      "pipe": {"PN16": ""},
+      "elbow90": "",
+      "elbow45": "",
+      "tee": "",
+      "coupling": "",
+      "cap": "",
+      "valve": "",
+      "flange": "",
+      "reducer": {"d16": ""},
+      "bush": {"d16": ""}
+    },
+    "d25": {
+      "pipe": {"PN16": ""},
+      "elbow90": "",
+      "elbow45": "",
+      "tee": "",
+      "coupling": "",
+      "cap": "",
+      "valve": "",
+      "flange": "",
+      "reducer": {"d20": "", "d16": ""},
+      "bush": {"d20": "", "d16": ""},
+      "saddle": {"d16": ""}
+    },
+    "d32": {
+      "pipe": {"PN10": "", "PN16": ""},
+      "elbow90": "",
+      "elbow45": "",
+      "tee": "",
+      "coupling": "",
+      "cap": "",
+      "valve": "",
+      "flange": "",
+      "reducer": {"d25": "", "d20": "", "d16": ""},
+      "bush": {"d25": "", "d20": "", "d16": ""},
+      "saddle": {"d20": "", "d16": ""}
+    },
+    "d40": {
+      "pipe": {"PN10": "", "PN16": ""},
+      "elbow90": "",
+      "elbow45": "",
+      "tee": "",
+      "coupling": "",
+      "cap": "",
+      "valve": "",
+      "flange": "",
+      "reducer": {"d32": "", "d25": "", "d20": "", "d16": ""},
+      "bush": {"d32": "", "d25": "", "d20": "", "d16": ""},
+      "saddle": {"d25": "", "d20": "", "d16": ""}
+    },
+    "d50": {
+      "pipe": {"PN10": "", "PN16": ""},
+      "elbow90": "",
+      "elbow45": "",
+      "tee": "",
+      "coupling": "",
+      "cap": "",
+      "valve": "",
+      "flange": "",
+      "reducer": {"d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "bush": {"d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "saddle": {"d32": "", "d25": "", "d20": "", "d16": ""}
+    },
+    "d63": {
+      "pipe": {"PN10": "", "PN16": ""},
+      "elbow90": "",
+      "elbow45": "",
+      "tee": "",
+      "coupling": "",
+      "cap": "",
+      "valve": "",
+      "flange": "",
+      "reducer": {"d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "bush": {"d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "saddle": {"d40": "", "d32": "", "d25": "", "d20": "", "d16": ""}
+    },
+    "d75": {
+      "pipe": {"PN10": "", "PN16": ""},
+      "elbow90": "",
+      "elbow45": "",
+      "tee": "",
+      "coupling": "",
+      "cap": "",
+      "valve": "",
+      "flange": "",
+      "reducer": {"d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "bush": {"d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "saddle": {"d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""}
+    },
+    "d90": {
+      "pipe": {"PN10": "", "PN16": ""},
+      "elbow90": "",
+      "elbow45": "",
+      "tee": "",
+      "coupling": "",
+      "cap": "",
+      "valve": "",
+      "flange": "",
+      "reducer": {"d75": "", "d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "bush": {"d75": "", "d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "saddle": {"d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""}
+    },
+    "d110": {
+      "pipe": {"PN10": "", "PN16": ""},
+      "elbow90": "",
+      "elbow45": "",
+      "tee": "",
+      "coupling": "",
+      "cap": "",
+      "valve": "",
+      "flange": "",
+      "reducer": {"d90": "", "d75": "", "d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "bush": {"d90": "", "d75": "", "d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "saddle": {"d75": "", "d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""}
+    },
+    "d125": {
+      "pipe": {"PN10": "", "PN16": ""},
+      "elbow90": "",
+      "elbow45": "",
+      "tee": "",
+      "coupling": "",
+      "cap": "",
+      "reducer": {"d110": "", "d90": "", "d75": "", "d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "bush": {"d110": "", "d90": "", "d75": "", "d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "saddle": {"d90": "", "d75": "", "d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""}
+    },
+    "d140": {
+      "pipe": {"PN10": "", "PN16": ""},
+      "elbow90": "",
+      "elbow45": "",
+      "tee": "",
+      "coupling": "",
+      "cap": "",
+      "reducer": {"d125": "", "d110": "", "d90": "", "d75": "", "d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "bush": {"d125": "", "d110": "", "d90": "", "d75": "", "d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "saddle": {"d90": "", "d75": "", "d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""}
+    },
+    "d160": {
+      "pipe": {"PN10": "", "PN16": ""},
+      "elbow90": "",
+      "elbow45": "",
+      "tee": "",
+      "coupling": "",
+      "cap": "",
+      "flange": "",
+      "reducer": {"d140": "", "d125": "", "d110": "", "d90": "", "d75": "", "d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "bush": {"d140": "", "d125": "", "d110": "", "d90": "", "d75": "", "d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""},
+      "saddle": {"d110": "", "d90": "", "d75": "", "d63": "", "d50": "", "d40": "", "d32": "", "d25": "", "d20": "", "d16": ""}
+    }
+  }
 }

@@ -1,11 +1,11 @@
 {
   "name": "Routing",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "author": "Mendy CAD",
   "icon": "icons/pipe.png",
   "about": "Pipes with elbows, flanges, valves, tees, saddle clamps and reducers between the ports of an assembly. A route is a feature that follows the equipment it is connected to. Steel in ISO and ASME sizes, and glued PVC-U; with a library of parts to drag onto ports and a cut list.",
-  "mendy": "0.21.7",
-  "min_mendy": "0.21.7",
+  "mendy": "0.21.8",
+  "min_mendy": "0.21.8",
   "run": [
     "routing"
   ],
@@ -182,6 +182,12 @@
               true
             ]
           }
+        },
+        {
+          "id": "network",
+          "label": "Network",
+          "kind": "text",
+          "about": "A name for several routes, as Sector 1 or Drain: they are one group of the assembly, to hide, color, and draw on a sheet of its own. Empty: none."
         },
         {
           "id": "g_bend",
@@ -726,6 +732,12 @@
           "about": "With it a pipe can go on from the valve."
         },
         {
+          "id": "network",
+          "label": "Network",
+          "kind": "text",
+          "about": "A name for several routes and fittings, as Sector 1 or Drain: one group of the assembly. Empty: none."
+        },
+        {
           "id": "bolts",
           "label": "Bolts and nuts",
           "kind": "bool",
@@ -830,6 +842,13 @@
       "icon": "table",
       "about": "Writes the pipes with their cut lengths and masses, and the fittings, to a file for a spreadsheet (CSV).",
       "edits": "assembly",
+      "ribbon": "Piping"
+    },
+    {
+      "id": "range",
+      "title": "Range File",
+      "icon": "open",
+      "about": "Opens the PVC-U range as a file of yours: the references of the shop you buy from, which become the part numbers in the bill of materials, and the measures of the maker. Updates leave it alone.",
       "ribbon": "Piping"
     }
   ],

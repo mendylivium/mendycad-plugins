@@ -63,5 +63,6 @@ pub fn saddle(p: &Pipe, b: &Pipe) -> Part {
         ports: vec![Port { name: "branch", at: [mid, 0.0, stop], out: [0.0, 0.0, 1.0], size: b.label(), kind }],
         along: Along::X,
         length: w,
+        code: p.code("saddle", b.label()),
     }
 }

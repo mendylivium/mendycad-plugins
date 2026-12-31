@@ -2,6 +2,7 @@
 //! `ranges/pvc-u.json` beside the program, where its values can be changed.
 
 use serde_json::Value;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 pub struct Size {
@@ -55,6 +56,8 @@ pub struct Glue {
     pub valve: Option<[f64; 4]>,
     /// kg per mm³.
     pub density: f64,
+    /// The codes of the shop, by fitting.
+    pub codes: &'static Value,
 }
 
 /// Outside, bolt circle, holes and their size, thickness, length through the hub.
@@ -101,6 +104,17 @@ pub enum Standard {
     Pvc(u32),
 }
 
+/// The range as it comes with Routing.
+pub const RANGE: &str = include_str!("../ranges/pvc-u.json");
+
+/// Where Mendy lets the plugin keep files of the user.
+pub static KEEP: OnceLock<PathBuf> = OnceLock::new();
+
+/// The range the user changes: codes of the shop, measures of the maker.
+pub fn own_range() -> Option<PathBuf> {
+    Some(KEEP.get()?.join("ranges").join("pvc-u.json"))
+}
+
 /// The sizes of a standard; what is wrong with the file they are read from.
 pub fn all(standard: Standard) -> Result<&'static [Size], String> {
     if !matches!(standard, Standard::Pvc(_)) {
@@ -108,13 +122,54 @@ pub fn all(standard: Standard) -> Result<&'static [Size], String> {
     }
     static READ: OnceLock<Result<Vec<Size>, String>> = OnceLock::new();
     let read = || {
-        let file = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("ranges").join("pvc-u.json")));
+        // That of the user first, which updates leave alone.
+        let own = own_range().filter(|f| f.is_file());
+        let file = own.or_else(|| std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("ranges").join("pvc-u.json"))));
         match file.filter(|f| f.is_file()) {
             Some(f) => std::fs::read_to_string(&f).map_err(|e| e.to_string()).and_then(|t| range(&t)).map_err(|e| format!("{} cannot be used: {e}", f.display())),
-            None => range(include_str!("../ranges/pvc-u.json")),
+            None => range(RANGE),
         }
     };
     READ.get_or_init(read).as_deref().map_err(String::clone)
+}
+
+/// The codes of a size, for as long as the program runs. Numbers may be
+/// without quotes.
+fn codes(v: &Value) -> &'static Value {
+    fn texts(v: &Value) -> Value {
+        match v {
+            Value::Object(m) => m.iter().map(|(k, v)| (k.clone(), texts(v))).collect(),
+            Value::String(s) => s.trim().into(),
+            Value::Number(n) => n.to_string().into(),
+            _ => "".into(),
+        }
+    }
+    Box::leak(Box::new(texts(v)))
+}
+
+/// What is odd about the codes: one that stands at two articles.
+pub fn doubled(list: &[Size]) -> Vec<String> {
+    fn walk(v: &Value, at: String, out: &mut Vec<(String, String)>) {
+        match v {
+            Value::Object(m) => m.iter().for_each(|(k, v)| walk(v, format!("{at} {k}"), out)),
+            v => out.extend(v.as_str().filter(|s| !s.is_empty()).map(|s| (s.to_string(), at))),
+        }
+    }
+    let mut all = vec![];
+    list.iter().filter_map(|s| Some((s.dn, s.glue.as_ref()?))).for_each(|(dn, g)| walk(g.codes, dn.into(), &mut all));
+    all.sort();
+    all.chunk_by(|a, b| a.0 == b.0).filter(|c| c.len() > 1).map(|c| format!("{} is the reference of {}", c[0].0, c.iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join(" and of "))).collect()
+}
+
+/// Whether the user has given any codes.
+pub fn coded(list: &[Size]) -> bool {
+    fn any(v: &Value) -> bool {
+        match v {
+            Value::Object(m) => m.values().any(any),
+            v => v.as_str().is_some_and(|s| !s.is_empty()),
+        }
+    }
+    list.iter().any(|s| s.glue.is_some_and(|g| any(g.codes)))
 }
 
 /// A range of glued pipes from its file.
@@ -150,7 +205,7 @@ pub fn range(text: &str) -> Result<Vec<Size>, String> {
             None => &SIZES[0],
         };
         let valve = if r["valve"].is_null() { None } else { list("valve", 4)?.try_into().ok() };
-        let glue = Glue { elbow90: socket("elbow90")?, elbow45: socket("elbow45")?, tee: socket("tee")?, rib: one("rib")?, flange, valve, density };
+        let glue = Glue { elbow90: socket("elbow90")?, elbow45: socket("elbow45")?, tee: socket("tee")?, rib: one("rib")?, flange, valve, density, codes: codes(&v["ref"][name]) };
         let stop = glue.elbow90.stop;
         out.push(Size { dn: name, nps: name, iso: (od, pn16), asme: (od, pn10, 0.0), long: stop, short: stop, tee: glue.tee.stop, cap: glue.tee.depth(), reducer: glue.rib, pn16: like.pn16, class150: like.class150, valve: (0.0, 0.0), glue: Some(glue) });
     }
@@ -210,6 +265,29 @@ impl Pipe {
             Standard::Asme(s) => format!("{} Sch {s}", self.size.nps),
             Standard::Pvc(_) => format!("PVC-U {} x {}", self.size.dn, self.wall()),
         }
+    }
+
+    /// The size beside a pipe on a drawing.
+    pub fn short(&self) -> String {
+        match self.standard {
+            Standard::Iso => format!("{} {} x {}", self.size.dn, self.od(), self.wall()),
+            Standard::Asme(s) => format!("{} Sch {s}", self.size.nps),
+            Standard::Pvc(_) => format!("{} {}", self.size.dn, self.rating()),
+        }
+    }
+
+    /// The shop's code of a fitting for this pipe, to `other` where it has
+    /// two sizes: empty if there is none in the range.
+    pub fn code(&self, what: &str, other: &str) -> Option<&'static str> {
+        let mut v = &self.glue()?.codes[what];
+        if !other.is_empty() {
+            v = &v[other];
+        }
+        // One for both pressures, or one for each.
+        if v.is_object() {
+            v = &v[self.rating()];
+        }
+        Some(v.as_str().unwrap_or_default())
     }
 
     pub fn flange(&self) -> &'static Flange {

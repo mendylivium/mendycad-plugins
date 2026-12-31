@@ -55,6 +55,7 @@ pub fn end_pieces(spot: &Spot, last: bool, flange: bool, pipe: &Pipe, reduce: bo
 pub fn measured(mut p: Placed, pipe: &Pipe) -> Placed {
     if p.part.name.starts_with("Pipe ") {
         p.cut = Some((p.part.length, parts::mass(pipe, p.part.length)));
+        p.size = pipe.short();
     }
     p
 }

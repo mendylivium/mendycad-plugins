@@ -5,6 +5,7 @@ pub mod saddle;
 
 use crate::path::{V, beside, cross, turned};
 use crate::sizes::{Flange, Pipe, Standard};
+use crate::words;
 use serde_json::{Value, json};
 
 /// Steel, kg per mm³.
@@ -48,6 +49,9 @@ pub struct Part {
     pub along: Along,
     /// From where it begins to where the next one does.
     pub length: f64,
+    /// The shop's code for it in the range: empty if none was filled in,
+    /// and none at all for what is not in a range.
+    pub code: Option<&'static str>,
 }
 
 /// A part in the assembly.
@@ -62,11 +66,13 @@ pub struct Placed {
     pub cut: Option<(f64, f64)>,
     /// The color of the route, over that of the part.
     pub color: Option<V>,
+    /// The size as it is written on the drawing beside a pipe.
+    pub size: String,
 }
 
 impl Placed {
     pub fn new(tag: impl Into<String>, part: Part, at: V, u: V, side: V) -> Placed {
-        Placed { tag: tag.into(), part, at, u, side, cut: None, color: None }
+        Placed { tag: tag.into(), part, at, u, side, cut: None, color: None, size: String::new() }
     }
 
     /// Its X and Z in the assembly.
@@ -92,11 +98,32 @@ impl Placed {
         (crate::path::add(self.at, self.turn(p.at), 1.0), self.turn(p.out))
     }
 
-    pub fn step(&self) -> Value {
+    /// As a step for Mendy, named in this language, in this network if one
+    /// is given ("" takes it out of the one it was in).
+    pub fn step(&self, language: &str, group: Option<&str>) -> Value {
         let (x, z) = self.axes();
         let list = |v: V| json!(v.map(|c| (c * 1e9).round() / 1e9 + 0.0));
         let ports: Vec<Value> = self.part.ports.iter().map(|p| json!({"name": p.name, "at": p.at.map(round), "direction": p.out, "size": p.size, "kind": p.kind, "depth": 0})).collect();
-        json!({"tool": "make_component", "args": {"tag": self.tag, "name": self.part.name, "steps": self.part.steps, "ports": ports, "position": list(self.at), "z_axis": list(z), "x_axis": list(x), "color": self.color}})
+        let name = words::name(&self.part.name, language);
+        let mut args = json!({"tag": self.tag, "name": name, "steps": self.part.steps, "ports": ports, "position": list(self.at), "z_axis": list(z), "x_axis": list(x), "color": self.color});
+        let mut properties = json!({});
+        // One article, one code: that is the part number, and the name
+        // tells what it is.
+        if let Some(c) = self.part.code.filter(|c| !c.is_empty()) {
+            (properties["PartNo"], properties["Description"]) = (json!(c), json!(name));
+        }
+        if let Some((l, _)) = self.cut {
+            // Along the way of the flow, for labels and lengths on drawings.
+            args["run"] = json!([[0.0, 0.0, 0.0], [0.0, 0.0, round(l)]]);
+            (properties["Size"], properties["Length"]) = (json!(self.size), json!(format!("{}", (l * 10.0).round() / 10.0)));
+        }
+        if properties.as_object().is_some_and(|p| !p.is_empty()) {
+            args["properties"] = properties;
+        }
+        if let Some(g) = group {
+            args["group"] = json!(g);
+        }
+        json!({"tool": "make_component", "args": args})
     }
 }
 
@@ -126,6 +153,7 @@ pub fn pipe(p: &Pipe, length: f64) -> Part {
         ports: vec![],
         along: Along::Z,
         length,
+        code: p.code("pipe", ""),
     }
 }
 
@@ -150,6 +178,7 @@ pub fn elbow(p: &Pipe, radius: f64, angle: f64) -> Part {
         ],
         along: Along::Z,
         length: r * (angle.to_radians() / 2.0).tan(),
+        code: None,
     }
 }
 
@@ -395,7 +424,7 @@ pub fn bolts(p: &Pipe, thick: Option<f64>) -> Part {
     s.extend(block("Nuts behind", "right", nuts, -f.t - washer - nut, nut));
     s.push(color(DARK));
     s.push(paint("Bolts", STEM));
-    Part { name: format!("Bolt set {size} x {}, {} pcs", (back + end).round(), f.holes), steps: s, ports: vec![], along: Along::X, length: 0.0 }
+    Part { name: format!("Bolt set {size} x {}, {} pcs", (back + end).round(), f.holes), steps: s, ports: vec![], along: Along::X, length: 0.0, code: None }
 }
 
 fn raised(f: &Flange) -> f64 {
@@ -448,7 +477,7 @@ pub fn flange(p: &Pipe, kind: Kind) -> Part {
         ports.push(Port { name: "pipe", at: [length, 0.0, 0.0], out: [1.0, 0.0, 0.0], size: p.label(), kind: "pipe" });
     }
     let size = if kind == Kind::WeldNeck { p.full() } else { p.label().to_string() };
-    Part { name: format!("{what} {size} {}", p.rating()), steps, ports, along: Along::X, length }
+    Part { name: format!("{what} {size} {}", p.rating()), steps, ports, along: Along::X, length, code: None }
 }
 
 /// A concentric reducer, its large end at the origin, along +X.
@@ -466,6 +495,7 @@ pub fn reducer(large: &Pipe, small: &Pipe) -> Part {
         ],
         along: Along::X,
         length: h,
+        code: None,
     }
 }
 
@@ -486,6 +516,7 @@ pub fn cap(p: &Pipe) -> Part {
         ports: vec![Port { name: "pipe", at: [0.0; 3], out: [-1.0, 0.0, 0.0], size: p.label(), kind: "pipe" }],
         along: Along::X,
         length: h,
+        code: None,
     }
 }
 
@@ -504,6 +535,7 @@ pub fn tee(p: &Pipe) -> Part {
         ports: vec![out("in", [0.0; 3], [0.0, 0.0, -1.0]), out("out", [0.0, 0.0, 2.0 * c], [0.0, 0.0, 1.0]), out("branch", [c, 0.0, c], [1.0, 0.0, 0.0])],
         along: Along::Z,
         length: 2.0 * c,
+        code: None,
     }
 }
 
@@ -637,7 +669,7 @@ pub fn valve(p: &Pipe, kind: Valve) -> Part {
     s.push(color([0.13, 0.3, 0.55]));
     s.extend(looks.into_iter().map(|(f, c)| paint(f, c)));
     let end = |name, x: f64, out| Port { name, at: [x, 0.0, 0.0], out: [out, 0.0, 0.0], size: p.label(), kind: "flange" };
-    Part { name: format!("{name} {} {}", p.label(), p.rating()), steps: s, ports: vec![end("in", 0.0, -1.0), end("out", l, 1.0)], along: Along::Up, length: l }
+    Part { name: format!("{name} {} {}", p.label(), p.rating()), steps: s, ports: vec![end("in", 0.0, -1.0), end("out", l, 1.0)], along: Along::Up, length: l, code: None }
 }
 
 /// An end suction pump, its shaft along X through the origin, up is +Y.
@@ -712,6 +744,7 @@ pub fn pump(p: &Pipe) -> Part {
         ports: vec![port("suction", [sx, 0.0, 0.0], [1.0, 0.0, 0.0]), port("discharge", [0.0, dy, 0.0], [0.0, 1.0, 0.0])],
         along: Along::X,
         length: h,
+        code: None,
     }
 }
 
@@ -761,7 +794,7 @@ pub fn tank(p: &Pipe) -> Part {
     s.push(color([0.74, 0.77, 0.8]));
     s.extend([paint("Legs", [0.3, 0.33, 0.37]), paint("Foot plates", [0.3, 0.33, 0.37]), paint("Manhole nuts", DARK)]);
     let port = |name, y| Port { name, at: [end, y, 0.0], out: [1.0, 0.0, 0.0], size: p.label(), kind: "flange" };
-    Part { name: format!("Tank {} {}", p.label(), p.rating()), steps: s, ports: vec![port("outlet", low), port("inlet", high)], along: Along::X, length: 0.0 }
+    Part { name: format!("Tank {} {}", p.label(), p.rating()), steps: s, ports: vec![port("outlet", low), port("inlet", high)], along: Along::X, length: 0.0, code: None }
 }
 
 /// Up beside `u`, turned round it.

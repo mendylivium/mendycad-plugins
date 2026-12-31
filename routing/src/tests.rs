@@ -471,7 +471,7 @@ fn saddles_leave_the_pipe_whole() {
 #[test]
 fn a_route_has_its_color() {
     let mut i = json!({"points": [free([0.0; 3]), free([0.0, 1000.0, 0.0]), free([900.0, 1000.0, 0.0])], "size": "DN50", "auto": false, "color": "#ff0000", "valves": [free([400.0, 1000.0, 0.0])]});
-    let red = |i: &Value| -> Vec<String> { route(i).unwrap().pieces.iter().filter(|p| p.step()["args"]["color"] == json!([1.0, 0.0, 0.0])).map(|p| p.tag.clone()).collect() };
+    let red = |i: &Value| -> Vec<String> { route(i).unwrap().pieces.iter().filter(|p| p.step("en-US", None)["args"]["color"] == json!([1.0, 0.0, 0.0])).map(|p| p.tag.clone()).collect() };
     assert!(red(&i).is_empty());
     let articles = |i: &Value| -> Vec<Value> { route(i).unwrap().pieces.iter().map(|p| json!([p.part.name, p.part.steps])).collect() };
     let plain = articles(&i);
@@ -555,4 +555,55 @@ fn joints_make_room_for_clamps() {
     // A branch that is not in the range.
     let one = |size: &str| route(&json!({"points": [free([0.0; 3]), free([3000.0, 0.0, 0.0])], "standard": "PVC-U, PN10", "glued_size": "d63", "auto": false, "saddles": [free([900.0, 0.0, 0.0])], "glued_saddle": size}));
     assert!(one("d25").err().unwrap().contains("no d25") && one("d32").is_ok());
+}
+
+#[test]
+fn an_article_has_one_code() {
+    let v: Value = serde_json::from_str(sizes::RANGE).unwrap();
+    assert!(!sizes::coded(&sizes::range(sizes::RANGE).unwrap()));
+    let with = |change: &dyn Fn(&mut Value)| {
+        let mut v = v.clone();
+        change(&mut v["ref"]);
+        sizes::range(&v.to_string()).unwrap()
+    };
+    let list = with(&|r| {
+        r["d63"]["pipe"]["PN10"] = json!("A-1");
+        r["d63"]["elbow90"] = json!(4711);
+        r["d63"]["saddle"]["d32"] = json!(" S-32 ");
+    });
+    assert!(sizes::coded(&list) && sizes::doubled(&list).is_empty());
+    let size: &'static sizes::Size = Box::leak(Box::new(list)).iter().find(|s| s.dn == "d63").unwrap();
+    let [a, b] = [10, 16].map(|pn| Pipe { size, standard: Standard::Pvc(pn) });
+    assert_eq!((a.code("pipe", ""), b.code("pipe", ""), a.code("elbow90", ""), b.code("elbow90", "")), (Some("A-1"), Some(""), Some("4711"), Some("4711")));
+    assert_eq!((a.code("saddle", "d32"), a.code("reducer", "d50"), a.code("nothing", "")), (Some("S-32"), Some(""), Some("")));
+    assert_eq!(sized("DN50", Standard::Iso).unwrap().code("pipe", ""), None);
+    let twice = with(&|r| (r["d63"]["tee"], r["d50"]["tee"]) = (json!("T"), json!("T")));
+    assert_eq!(sizes::doubled(&twice), ["T is the reference of d50 tee and of d63 tee"]);
+    // As it is told to Mendy.
+    let mut p = Placed::new("elbow1", parts::glued::elbow(&a, 90.0).unwrap(), [0.0; 3], UP, [1.0, 0.0, 0.0]);
+    let s = p.step("fr-FR", None);
+    assert_eq!((&s["args"]["properties"]["PartNo"], &s["args"]["properties"]["Description"]), (&json!("4711"), &json!("Coude PVC-U d63 x 3 90°")));
+    assert!(s["args"]["group"].is_null());
+    p.part.code = None;
+    assert!(p.step("en-US", Some("Drain"))["args"]["properties"].is_null());
+}
+
+#[test]
+fn pipes_run_with_the_flow_and_belong_to_a_network() {
+    let request = |i: Value, data: Value| json!({"command": "route", "inputs": i, "data": data, "language": "pt-BR", "feature": {"id": 1}});
+    let mut i = json!({"points": [free([0.0; 3]), free([3000.0, 0.0, 0.0]), free([3000.0, 0.0, 2000.0])], "standard": "PVC-U, PN10", "glued_size": "d110", "auto": false, "slope": 1.0, "network": "Drain"});
+    let said = answer(&request(i.clone(), Value::Null), &mut |_| Value::Null);
+    let steps = said["edit"]["steps"].as_array().unwrap();
+    assert!(steps.iter().all(|s| s["args"]["group"] == "Drain"), "{said}");
+    let pipe = steps.iter().map(|s| &s["args"]).find(|a| a["tag"] == "pipe1").unwrap();
+    assert!(pipe["name"].as_str().unwrap().starts_with("Tubo PVC-U d110"));
+    assert_eq!(pipe["properties"]["Size"], "d110 PN10");
+    let l: f64 = pipe["properties"]["Length"].as_str().unwrap().parse().unwrap();
+    assert!((pipe["run"][1][2].as_f64().unwrap() - l).abs() < 0.1 && l > 2900.0);
+    // Down the drain: its Z is the way it flows.
+    assert!(pipe["z_axis"][0].as_f64().unwrap() > 0.99 && pipe["z_axis"][1].as_f64().unwrap() < -0.009);
+    // Taken out again, and never touched if it was never said.
+    i["network"] = json!("");
+    let group = |data: Value| answer(&request(i.clone(), data), &mut |_| Value::Null)["edit"]["steps"][0]["args"]["group"].clone();
+    assert_eq!((group(said["edit"]["data"].clone()), group(Value::Null)), (json!(""), Value::Null));
 }

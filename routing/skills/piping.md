@@ -49,6 +49,9 @@ needs:
   `saddle_turns` its angle from up. Its port is named `branch`, as that of a tee.
 - **paint** true with **color** "#2f7fd6" gives the pipes and fittings of the route a color, to tell
   one line from another. Valves, clamps and bolts keep theirs.
+- **network** "Drain" is a name for several routes and fittings: they are one group of the assembly,
+  that can be hidden, colored and drawn alone (`component_group`, `only` of `drawing_view`,
+  `drawing_group_sheets`).
 - **bolts** (on): a set of bolts, washers and nuts at each joint of two flanges, one component for
   each joint, named by its size and count for the bill of materials.
 - **stock** 6000 splits longer pipes; **gap** leaves room for the weld root.
@@ -71,9 +74,12 @@ built as it is: change it, or tell the user.
 - Between two fittings there is always a pipe, as long as the two sockets are deep. If it does not fit,
   the answer says so: move the points apart or take another **solution**.
 - **valves** are union ball valves. **stock** joins the pieces with couplings.
-- The fittings are measured differently by each maker. `ranges/pvc-u.json` in the folder of the plugin
-  holds the values used; it can be changed to those of the maker the user buys from. Say so when
-  exact cut lengths matter.
+- The fittings are measured differently by each maker. The command `plugin_routing_range` gives the user a
+  range file of their own, which updates leave alone: the measures of the maker can be put there. Say so
+  when exact cut lengths matter.
+- The same file has `ref`: the codes of the shop, for each size and fitting. They become the part
+  numbers (`PartNo`) in the bill of materials and stand in the cut list. Once some are filled in, the answer
+  warns of articles without one and of a code that stands at two articles. Do not make codes up.
 
 ## Fittings
 
