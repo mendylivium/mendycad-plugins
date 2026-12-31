@@ -35,6 +35,9 @@ needs:
   welded to each other. 0 allows any length.
 - With auto off the pipe goes straight from point to point, at any angle up to 150°. Elbows are sold
   in 45° and 90°: the answer warns of others.
+- **slope** (0, in %) is for drains. Give points as if the pipe were level; it falls by this much from
+  start to end. An open end goes down with it. An end on a port stays: an upright leg takes up the fall,
+  or the answer tells how much lower the port has to be. Glued elbows allow up to 3 % at a drop.
 - **size** "As the port" takes the size of the port. A port of another size gets a reducer.
 - **valves** and **tees** are points on the pipes; the pipe is cut for them. They keep their distance
   from the nearer end of their pipe when the route changes. A tee has a port named

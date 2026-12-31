@@ -60,11 +60,13 @@ pub struct Placed {
     pub side: V,
     /// The cut length of a pipe, and its mass.
     pub cut: Option<(f64, f64)>,
+    /// The color of the route, over that of the part.
+    pub color: Option<V>,
 }
 
 impl Placed {
     pub fn new(tag: impl Into<String>, part: Part, at: V, u: V, side: V) -> Placed {
-        Placed { tag: tag.into(), part, at, u, side, cut: None }
+        Placed { tag: tag.into(), part, at, u, side, cut: None, color: None }
     }
 
     /// Its X and Z in the assembly.
@@ -94,7 +96,7 @@ impl Placed {
         let (x, z) = self.axes();
         let list = |v: V| json!(v.map(|c| (c * 1e9).round() / 1e9 + 0.0));
         let ports: Vec<Value> = self.part.ports.iter().map(|p| json!({"name": p.name, "at": p.at.map(round), "direction": p.out, "size": p.size, "kind": p.kind, "depth": 0})).collect();
-        json!({"tool": "make_component", "args": {"tag": self.tag, "name": self.part.name, "steps": self.part.steps, "ports": ports, "position": list(self.at), "z_axis": list(z), "x_axis": list(x)}})
+        json!({"tool": "make_component", "args": {"tag": self.tag, "name": self.part.name, "steps": self.part.steps, "ports": ports, "position": list(self.at), "z_axis": list(z), "x_axis": list(x), "color": self.color}})
     }
 }
 

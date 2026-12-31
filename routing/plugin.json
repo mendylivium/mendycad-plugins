@@ -1,11 +1,11 @@
 {
   "name": "Routing",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "author": "Mendy CAD",
   "icon": "icons/pipe.png",
   "about": "Pipes with elbows, flanges, valves, tees, saddle clamps and reducers between the ports of an assembly. A route is a feature that follows the equipment it is connected to. Steel in ISO and ASME sizes, and glued PVC-U; with a library of parts to drag onto ports and a cut list.",
-  "mendy": "0.21.1",
-  "min_mendy": "0.21.1",
+  "mendy": "0.21.7",
+  "min_mendy": "0.21.7",
   "run": [
     "routing"
   ],
@@ -63,6 +63,16 @@
           "step": 10,
           "unit": "mm",
           "about": "At least this much from a port to the middle of the first elbow. 0: as short as the elbow allows."
+        },
+        {
+          "id": "slope",
+          "label": "Slope",
+          "default": 0,
+          "min": -20,
+          "max": 20,
+          "step": 0.5,
+          "unit": "%",
+          "about": "For drainage. Give the points as if the pipe were level: it falls by this much from the start to the end, and rises below 0. An end in the open goes down with it; one on a port stays, and a leg that goes up or down is made to fit."
         },
         {
           "id": "least",

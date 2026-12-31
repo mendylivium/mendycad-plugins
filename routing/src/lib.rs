@@ -413,11 +413,48 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
     let kept = &around.kept;
     let before: Option<Vec<V>> = kept["path"].as_array().and_then(|a| a.iter().map(vector).collect()).filter(|p: &Vec<V>| p.len() > 1);
     let auto = i["auto"].as_bool().unwrap_or(true);
+    // For drainage: what is level falls along the way. An end in the open
+    // goes down with it; one on something stays where it is.
+    let slope = i["slope"].as_f64().unwrap_or(0.0).clamp(-20.0, 20.0) / 100.0;
+    let held = (last.port || last.diameter.is_some() || last.on.is_some()).then_some(last.at[1]);
+    let stiff = |s: path::Stiff| {
+        let by = (s.lower.abs() * 10.0).round() / 10.0;
+        format!("With a slope of {} % the end would have to be {} mm {}. Move it, or give the route a leg that goes up or down.", round((slope * 1e4).round() / 100.0), round(by), if s.lower > 0.0 { "lower" } else { "higher" })
+    };
     let mut way = None;
     let path = if let (true, Some(p)) = (around.as_made, &before) {
         p.clone()
     } else if auto {
-        let all = path::ways(&ask);
+        let all = if slope == 0.0 {
+            path::ways(&ask)
+        } else {
+            // Found on the level, to an end as much higher as the shortest
+            // way loses: then that way may need no upright leg at all.
+            let mut level = path::Ask { points: ask.points.clone(), boxes: ask.boxes.clone(), ..ask };
+            let end = level.points.len() - 1;
+            if held.is_some() {
+                let run: f64 = level.points.windows(2).map(|w| (w[1][0] - w[0][0]).abs() + (w[1][2] - w[0][2]).abs()).sum();
+                let y = level.points[end][1] + run * slope;
+                level.points[end][1] = if (y - level.points[0][1]).abs() < 1.0 { level.points[0][1] } else { y };
+            }
+            let mut why = None;
+            let mut all: Vec<Vec<V>> = vec![];
+            for p in path::ways(&level) {
+                match path::drain(&p, slope, held) {
+                    Ok(p) if path::short(&p, bend, takes).is_none() => all.push(p),
+                    Ok(_) => {}
+                    Err(s) => why = why.or(Some(s)),
+                }
+            }
+            if let (true, Some(s)) = (all.is_empty(), why) {
+                return Err(stiff(s));
+            }
+            all.sort_by_cached_key(|p| {
+                let c = ask.cost(p);
+                (c.0, (c.1 * 1e3).round() as i64)
+            });
+            all
+        };
         if all.is_empty() {
             return Err(format!("There is no room for a route between these points with elbows of radius {radius} mm. Move them apart, or use short elbows or a smaller size."));
         }
@@ -430,8 +467,14 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
         way = Some((k + 1, all.len()));
         all[k].clone()
     } else {
-        drawn(&ask)?
+        let p = drawn(&ask)?;
+        if slope == 0.0 { p } else { path::drain(&p, slope, held).map_err(stiff)? }
     };
+    if slope != 0.0 {
+        let falls = path.windows(2).filter(|w| w[0][1] != w[1][1] && (w[1][0] - w[0][0]).hypot(w[1][2] - w[0][2]) > 1e-3);
+        let fall: f64 = falls.map(|w| w[0][1] - w[1][1]).sum();
+        notes.push(format!("Slope {} %, a fall of {} mm in all", round((slope * 1e4).round() / 100.0), round((fall * 10.0).round() / 10.0)));
+    }
     if let Some(k) = path::short(&path, bend, takes) {
         let need = cuts(&path, bend);
         let need = need[k] + need[k + 1] + if k == 0 { takes[0] } else { 0.0 } + if k + 2 == path.len() { takes[1] } else { 0.0 };
@@ -451,6 +494,16 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
     let mut pieces: Vec<Placed> = vec![];
     for (e, (list, _)) in ends.iter().enumerate() {
         let (at, u) = if e == 0 { (path[0], legs[0].1) } else { (path[path.len() - 1], legs[legs.len() - 1].1.map(|x| -x)) };
+        // Flat against its port, though the pipe falls.
+        let square = [first, last][e].out.filter(|_| slope != 0.0 && !list.is_empty());
+        let u = match square {
+            Some(d) if dot(d, u).clamp(-1.0, 1.0).acos().to_degrees() <= path::PLAY => d,
+            Some(_) => {
+                notes.push(format!("Warning: the pipe falls too steeply for the flange at the {}. Lead it there with an elbow, or give it less slope", ["start", "end"][e]));
+                u
+            }
+            None => u,
+        };
         for (n, (part, turned, from)) in list.iter().enumerate() {
             let tag = format!("{}{}", if e == 0 { "start" } else { "end" }, n + 1);
             let (at, u) = if *turned { (add(at, u, from + part.length), u.map(|x| -x)) } else { (add(at, u, *from), u) };
@@ -469,6 +522,7 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
         let (u, v) = (legs[n - 1].1, legs[n].1);
         let c = dot(u, v).clamp(-1.0, 1.0);
         let angle = (c.acos().to_degrees() * 1e4).round() / 1e4;
+        let angle = glued.and(path::made_for(angle)).unwrap_or(angle);
         if (angle - 90.0).abs() > 0.1 && (angle - 45.0).abs() > 0.1 {
             odd.push(format!("{}°", (angle * 10.0).round() / 10.0));
         }
@@ -545,6 +599,30 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
         put(at, 0.0, half, format!("Tee {}", n + 1), Box::new(make));
     }
 
+    // ---- the saddle clamps, for which joints make room ----
+    let place = |at: V| {
+        let on = legs.iter().map(|l| dot(sub(at, l.0), l.1).clamp(0.0, l.2)).enumerate();
+        on.min_by(|a, b| dist(add(legs[a.0].0, legs[a.0].1, a.1), at).total_cmp(&dist(add(legs[b.0].0, legs[b.0].1, b.1), at)))
+    };
+    let clamp = match saddles.is_empty() {
+        true => None,
+        false => {
+            let asked = text(i, if glued.is_some() { "glued_saddle" } else { "saddle_size" });
+            // As large as half the pipe, if none is chosen.
+            let branch = if asked.is_empty() || asked.starts_with("Auto") {
+                all.iter().filter_map(|s| Pipe::of(s.dn, standard)).filter(|b| b.od() <= pipe.od() * 0.57).last().ok_or(format!("There is no branch that small for a saddle clamp on {}.", pipe.label()))?
+            } else {
+                // Not made another in silence.
+                sized(asked, standard).ok_or(format!("There is no {asked} in {} for the branch of a saddle clamp. Choose another size, or add it to the range.", text(i, "standard")))?
+            };
+            if !parts::saddle::fits(&pipe, &branch) {
+                return Err(format!("A saddle clamp on {} cannot have a branch of {}. Choose a smaller one, or a tee.", pipe.label(), branch.label()));
+            }
+            Some(parts::saddle::saddle(&pipe, &branch))
+        }
+    };
+    let clamped: Vec<(usize, f64)> = if clamp.is_some() { saddles.iter().filter_map(|at| place(*at)).collect() } else { vec![] };
+
     // ---- the pipes between them ----
     let (mut bits, mut seams) = (0, 0);
     // Where a saddle cannot go: into the sockets, and on what is in the line.
@@ -577,6 +655,7 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
         let bare = |e: usize| ends[e].0.is_empty() || (ends[e].0.len() == 1 && kinds[e] == Some(Kind::SlipOn));
         let mut at = lo;
         let mut before = if k == 0 && bare(0) { 0.0 } else { gap };
+        let mut joints: Vec<(f64, f64)> = vec![];
         let stops: Vec<(f64, f64, f64)> = list.iter().map(|x| (x.at - x.half, x.at + x.half, gap)).chain([(hi, hi, if k == end && bare(1) { 0.0 } else { gap })]).collect();
         for (n, (stop, next, after)) in stops.iter().enumerate() {
             let (mut a, b) = (at + before, stop - after);
@@ -587,6 +666,23 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
                 let (rest, least) = (b - a - one - seam, least.unwrap_or(0.0));
                 if rest > 0.05 && rest < least && one > 2.0 * least {
                     one -= least - rest;
+                }
+                // Its joint not under a clamp: the pipe ends before that one.
+                if let (Some(c), true) = (&clamp, b - a - one > 0.05) {
+                    let joint = |one: f64| (a + one - deep, a + one + seam + deep);
+                    let half = c.length / 2.0;
+                    let mut sites: Vec<f64> = clamped.iter().filter(|c| c.0 == k).map(|c| c.1).collect();
+                    sites.sort_by(f64::total_cmp);
+                    let mut less = one;
+                    for x in sites.into_iter().rev() {
+                        if joint(less).0 < x + half - 1e-6 && joint(less).1 > x - half + 1e-6 {
+                            less = x - half - deep - seam - a;
+                        }
+                    }
+                    if less > least.max(glue::between(&pipe)).max(1.0) {
+                        one = less;
+                    }
+                    joints.push(joint(one));
                 }
                 cuts.push((a, one));
                 a += one + seam;
@@ -625,29 +721,17 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
             }
             (at, before) = (*next, gap);
         }
-        taken.push(list.iter().map(|x| (x.at - x.half - deep, x.at + x.half + deep)).chain([(f64::NEG_INFINITY, lo + deep), (hi - deep, f64::INFINITY)]).collect());
+        taken.push(list.iter().map(|x| (x.at - x.half - deep, x.at + x.half + deep)).chain([(f64::NEG_INFINITY, lo + deep), (hi - deep, f64::INFINITY)]).chain(joints).collect());
         for x in &list {
             pieces.extend((x.make)(add(*from, *u, x.at), *u));
         }
     }
 
     // ---- saddles, on the pipes, which are not cut for them ----
-    if !saddles.is_empty() {
+    if let Some(part) = clamp {
         let turns = angles(i, "saddle_turns", "saddle_turn", saddles.len())?;
-        let own = if glued.is_some() { "glued_saddle" } else { "saddle_size" };
-        // As large as half the pipe, if none is chosen.
-        let half = all.iter().filter_map(|s| Pipe::of(s.dn, standard)).filter(|b| b.od() <= pipe.od() * 0.57).last();
-        let branch = sized(text(i, own), standard).or(half).ok_or(format!("There is no branch that small for a saddle clamp on {}.", pipe.label()))?;
-        if !parts::saddle::fits(&pipe, &branch) {
-            return Err(format!("A saddle clamp on {} cannot have a branch of {}. Choose a smaller one, or a tee.", pipe.label(), branch.label()));
-        }
-        let part = parts::saddle::saddle(&pipe, &branch);
         for (n, at) in saddles.iter().enumerate() {
-            let on = |l: &(V, V, f64)| {
-                let t = dot(sub(*at, l.0), l.1).clamp(0.0, l.2);
-                (t, dist(add(l.0, l.1, t), *at))
-            };
-            let Some((k, (t, _))) = legs.iter().map(on).enumerate().min_by(|a, b| a.1.1.total_cmp(&b.1.1)) else { continue };
+            let Some((k, t)) = place(*at) else { continue };
             // The nearest place with room, beside the others.
             let w = part.length / 2.0;
             let free = |x: f64| taken[k].iter().all(|(a, b)| x + w <= a + 1e-6 || x - w >= b - 1e-6);
@@ -659,11 +743,12 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
             pieces.push(Placed::new(format!("saddle{}", n + 1), part.clone(), add(legs[k].0, legs[k].1, x - w), legs[k].1, side(legs[k].1, turns[n])));
         }
     }
-    // Its own color, on the pipes and what joins them.
+    // Its own color, on the pipes and what joins them. It belongs to the
+    // component, not to its part: a coupling is one article in every color.
     if let Some(c) = rgb(&i["color"]).filter(|_| i["paint"] == true) {
         for p in &mut pieces {
             if ["pipe", "elbow", "tee", "coupling", "start", "end"].iter().any(|t| p.tag.starts_with(t)) && !p.tag.ends_with("bolts") {
-                p.part.steps.push(parts::color(c));
+                p.color = Some(c);
             }
         }
     }

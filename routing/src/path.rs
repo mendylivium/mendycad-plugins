@@ -68,6 +68,65 @@ pub fn corners(path: &[V]) -> Option<Vec<V>> {
     (out.len() > 1).then_some(out)
 }
 
+/// A glued elbow goes on pipes that are this much, in degrees, off its angle:
+/// the sockets give a little. A drain that falls by 3 % turns down by 88.3°.
+pub const PLAY: f64 = 2.0;
+
+/// The angle of the glued elbow for a turn, if there is one.
+pub fn made_for(angle: f64) -> Option<f64> {
+    [45.0, 90.0].into_iter().find(|a| (angle - a).abs() <= PLAY)
+}
+
+/// Why a way cannot fall as it is told to.
+#[derive(Debug, PartialEq)]
+pub struct Stiff {
+    /// How much lower its end would have to be, mm; higher below 0.
+    pub lower: f64,
+}
+
+fn flat(a: V, b: V) -> bool {
+    (a[1] - b[1]).abs() < 1e-6
+}
+
+fn upright(a: V, b: V) -> bool {
+    (a[0] - b[0]).hypot(a[2] - b[2]) < 1e-6
+}
+
+/// A way that was found on the level, as a drain: each level leg falls by
+/// `slope` (mm for each mm), and all after it goes down as well. With `end`
+/// the way has to come out at that height, and an upright leg is made longer
+/// or shorter for it: the last that can.
+pub fn drain(way: &[V], slope: f64, end: Option<f64>) -> Result<Vec<V>, Stiff> {
+    let mut lost = 0.0;
+    let mut out = vec![way[0]];
+    for w in way.windows(2) {
+        if flat(w[0], w[1]) {
+            lost += dist(w[0], w[1]) * slope;
+        }
+        out.push([w[1][0], w[1][1] - lost, w[1][2]]);
+    }
+    let Some(end) = end else { return Ok(out) };
+    let last = out.len() - 1;
+    let up = end - out[last][1];
+    if up.abs() < 1e-6 {
+        return Ok(out);
+    }
+    let gives = |k: &usize| {
+        let h = out[k + 1][1] - out[*k][1];
+        upright(out[*k], out[k + 1]) && (h + up) * h > 0.0
+    };
+    if let Some(k) = (0..last).rev().find(gives) {
+        out[k + 1..].iter_mut().for_each(|p| p[1] += up);
+        return Ok(out);
+    }
+    // Less than a millimetre, from rounded ports: shared among the legs.
+    if up.abs() < 1.0 && lost.abs() > 1.0 {
+        let k = (lost - up) / lost;
+        return drain(way, slope * k, None);
+    }
+    Err(Stiff { lower: up })
+}
+
 /// How much of a leg an elbow takes: that of a radius, or a fitting whose
 /// length to the stop is told for 90° and for 45°.
 #[derive(Clone, Copy, Debug)]
@@ -86,8 +145,12 @@ impl From<f64> for Bend {
 impl Bend {
     fn takes(&self, angle: f64) -> f64 {
         match self.half {
-            Some(h) if (angle.to_degrees() - 45.0).abs() < 0.1 => h,
-            _ => self.square * (angle / 2.0).tan(),
+            Some(half) => match made_for(angle.to_degrees()) {
+                Some(45.0) => half,
+                Some(_) => self.square,
+                None => self.square * (angle / 2.0).tan(),
+            },
+            None => self.square * (angle / 2.0).tan(),
         }
     }
 }
@@ -438,6 +501,20 @@ mod tests {
         a.out[1] = Some([0.0, 1.0, 0.0]);
         let w = ways(&a);
         assert_eq!(a.too_short(&w[0]), 0, "{:?}", w[0]);
+    }
+
+    #[test]
+    fn a_drain_is_led_down_and_meets_its_end() {
+        let way = [[0.0, 500.0, 0.0], [0.0, 0.0, 0.0], [1000.0, 0.0, 0.0], [1000.0, 0.0, 2000.0]];
+        let d = drain(&way, 0.01, None).unwrap();
+        assert_eq!(d.iter().map(|p| p[1]).collect::<Vec<_>>(), [500.0, 0.0, -10.0, -30.0]);
+        // Held at its height: the upright leg is shorter.
+        let d = drain(&way, 0.01, Some(0.0)).unwrap();
+        assert!(d.iter().map(|p| p[1]).zip([500.0, 30.0, 20.0, 0.0]).all(|(a, b)| (a - b).abs() < 1e-9), "{d:?}");
+        // Nothing upright; or not enough of it, and it is not turned over.
+        assert_eq!(drain(&way[1..], 0.01, Some(0.0)).unwrap_err(), Stiff { lower: 30.0 });
+        assert!(drain(&way, 0.2, Some(0.0)).is_err());
+        assert!((drain(&way[1..], 0.01, Some(-29.6)).unwrap()[2][1] + 29.6).abs() < 1e-9);
     }
 
     #[test]

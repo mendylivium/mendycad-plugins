@@ -471,9 +471,88 @@ fn saddles_leave_the_pipe_whole() {
 #[test]
 fn a_route_has_its_color() {
     let mut i = json!({"points": [free([0.0; 3]), free([0.0, 1000.0, 0.0]), free([900.0, 1000.0, 0.0])], "size": "DN50", "auto": false, "color": "#ff0000", "valves": [free([400.0, 1000.0, 0.0])]});
-    let red = |i: &Value| -> Vec<String> { route(i).unwrap().pieces.iter().filter(|p| p.part.steps.last().is_some_and(|s| s["args"]["color"] == json!([1.0, 0.0, 0.0]))).map(|p| p.tag.clone()).collect() };
+    let red = |i: &Value| -> Vec<String> { route(i).unwrap().pieces.iter().filter(|p| p.step()["args"]["color"] == json!([1.0, 0.0, 0.0])).map(|p| p.tag.clone()).collect() };
     assert!(red(&i).is_empty());
+    let articles = |i: &Value| -> Vec<Value> { route(i).unwrap().pieces.iter().map(|p| json!([p.part.name, p.part.steps])).collect() };
+    let plain = articles(&i);
     i["paint"] = json!(true);
     let r = red(&i);
     assert!(r.iter().any(|t| t == "elbow1") && r.iter().filter(|t| t.starts_with("pipe")).count() == 3 && !r.iter().any(|t| t.starts_with("valve")), "{r:?}");
+    // The parts are the same ones in every color: one article each.
+    assert_eq!(articles(&i), plain);
+}
+
+/// The pipes that do not stand fall by the slope.
+fn all_fall(r: &Route, slope: f64) {
+    let mut lying = 0;
+    for p in r.pieces.iter().filter(|p| p.cut.is_some()) {
+        let run = p.u[0].hypot(p.u[2]);
+        if run > 0.1 {
+            assert!((-p.u[1] / run - slope).abs() < 1e-3 * slope.abs(), "{}: {:?}", p.tag, p.u);
+            lying += 1;
+        }
+    }
+    assert!(lying > 0);
+}
+
+#[test]
+fn drains_fall() {
+    let drain = |points: Value, auto: bool, slope: f64| route(&json!({"points": points, "standard": "PVC-U, PN10", "glued_size": "d110", "auto": auto, "slope": slope}));
+    let down = || json!([free([0.0, 1200.0, 0.0]), free([0.0; 3]), free([5000.0, 0.0, 0.0]), free([5000.0, 0.0, 4000.0])]);
+    for slope in [0.5, 1.0, 3.0, -1.0] {
+        let r = drain(down(), false, slope).unwrap();
+        all_fall(&r, slope / 100.0);
+        assert!(!r.told().contains("Warning"), "{}", r.told());
+        let end = &r.data["path"][3][1];
+        assert!((end.as_f64().unwrap() + 90.0 * slope).abs() < 1e-6, "{end}");
+        assert_eq!(r.pieces.iter().filter(|p| p.part.name.starts_with("Elbow") && p.part.name.contains("90°")).count(), 2);
+    }
+    // Level as before, to the last digit.
+    let plain = |i: Value| route(&i).unwrap().data["path"].clone();
+    let i = json!({"points": down(), "standard": "PVC-U, PN10", "glued_size": "d110", "auto": false});
+    assert_eq!(plain(i), drain(down(), false, 0.0).unwrap().data["path"]);
+    // Between two ports: with the second as low as the pipe comes out there
+    // is one elbow; lower, the way has a drop. Both ports are met.
+    let ports = |y: f64| json!([port([0.0; 3], [1.0, 0.0, 0.0], "d110", "pipe"), port([8000.0, y, 6000.0], [0.0, 0.0, -1.0], "d110", "pipe")]);
+    for (y, elbows) in [(-140.0, 1), (-1140.0, 2)] {
+        let r = drain(ports(y), true, 1.0).unwrap();
+        all_fall(&r, 0.01);
+        let path = r.data["path"].as_array().unwrap();
+        assert!((path[path.len() - 1][1].as_f64().unwrap() - y).abs() < 1e-6);
+        assert_eq!(r.pieces.iter().filter(|p| p.tag.starts_with("elbow")).count(), elbows, "{y}");
+    }
+    // One that is too high, and nothing upright: how much is told.
+    let e = drain(json!([free([0.0; 3]), port([10000.0, 0.0, 0.0], [-1.0, 0.0, 0.0], "d110", "pipe")]), false, 1.0).err().unwrap();
+    assert!(e.contains("100 mm lower"), "{e}");
+}
+
+#[test]
+fn a_flange_lies_flat_on_its_port() {
+    let ends = json!([port([0.0, 3000.0, 0.0], [1.0, 0.0, 0.0], "DN100", "flange"), port([7000.0, 1000.0, 4000.0], [1.0, 0.0, 0.0], "DN100", "flange")]);
+    let r = route(&json!({"points": ends, "standard": "PVC-U, PN10", "glued_size": "d110", "auto": true, "slope": 1.5})).unwrap();
+    all_fall(&r, 0.015);
+    let at_ends: Vec<&Placed> = r.pieces.iter().filter(|p| p.tag.starts_with("start") || p.tag.starts_with("end")).collect();
+    assert!(at_ends.len() >= 2 && at_ends.iter().all(|p| p.u[0].abs() > 1.0 - 1e-12));
+}
+
+#[test]
+fn joints_make_room_for_clamps() {
+    let sites: Vec<f64> = (0..20).map(|n| 500.0 + 1375.0 * n as f64).collect();
+    for branch in ["d32", "Automatic"] {
+        let i = json!({"points": [free([0.0; 3]), free([28000.0, 0.0, 0.0])], "standard": "PVC-U, PN10", "glued_size": "d63", "auto": false, "stock": 6000,
+            "saddles": sites.iter().map(|x| free([*x, 0.0, 0.0])).collect::<Vec<_>>(), "glued_saddle": branch});
+        let r = route(&i).unwrap();
+        stops_meet(&r);
+        let along = |tag: &str| -> Vec<(f64, f64)> { r.pieces.iter().filter(|p| p.tag.starts_with(tag)).map(|p| (p.at[0], p.at[0] + p.part.length)).collect() };
+        let (clamps, joints) = (along("saddle"), along("coupling"));
+        assert!(clamps.len() == 20 && joints.len() >= 4);
+        for (c, x) in clamps.iter().zip(&sites) {
+            assert!(((c.0 + c.1) / 2.0 - x).abs() < 1e-6, "moved from {x} to {c:?}");
+            assert!(joints.iter().all(|j| c.1 <= j.0 + 1e-6 || c.0 >= j.1 - 1e-6), "{c:?} on {joints:?}");
+        }
+        assert!(cut(&r).iter().all(|l| *l <= 6000.0));
+    }
+    // A branch that is not in the range.
+    let one = |size: &str| route(&json!({"points": [free([0.0; 3]), free([3000.0, 0.0, 0.0])], "standard": "PVC-U, PN10", "glued_size": "d63", "auto": false, "saddles": [free([900.0, 0.0, 0.0])], "glued_saddle": size}));
+    assert!(one("d25").err().unwrap().contains("no d25") && one("d32").is_ok());
 }
