@@ -1,6 +1,6 @@
 {
   "name": "Routing",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "author": "Mendy CAD",
   "icon": "icons/pipe.png",
   "about": "Pipes with elbows, flanges, valves, tees, saddle clamps and reducers between the ports of an assembly. A route is a feature that follows the equipment it is connected to. Steel in ISO and ASME sizes, and glued PVC-U; with a library of parts to drag onto ports and a cut list.",
@@ -491,6 +491,7 @@
             "Socket on the pipe",
             "Coupling"
           ],
+          "before": "Coupling",
           "show": {
             "standard": [
               "PVC-U, PN16",

@@ -1,6 +1,6 @@
 [package]
 name = "mendy-routing"
-version = "1.7.0"
+version = "1.7.1"
 edition.workspace = true
 license.workspace = true
 description = "Routing: a plugin of Mendy CAD that runs pipes with elbows and fittings between the ports of an assembly"
