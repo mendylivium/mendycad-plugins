@@ -1184,7 +1184,12 @@ fn cut_list(request: &Value) -> Result<Value, String> {
         return Ok(json!({"ok": true, "message": "There are no routes in this assembly."}));
     }
     let cell = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-    let mut t = String::from("Route,Item,Quantity,Cut length (mm),Mass (kg),Reference\r\n");
+    // As the spreadsheets of that language read it.
+    let language = text(request, "language");
+    let say = |w| words::listed(w, language);
+    let (sep, number) = (if words::comma(language) { ";" } else { "," }, |x: f64| words::numbers(&x.to_string(), language));
+    let row = |cells: &[String]| format!("{}\r\n", cells.join(sep));
+    let mut t = row(&["Route", "Item", "Quantity", "Cut length (mm)", "Mass (kg)", "Reference"].map(|w| say(w).to_string()));
     let (mut length, mut mass) = (0.0, 0.0);
     for m in &all {
         // Pipes cut alike are one row.
@@ -1199,13 +1204,13 @@ fn cut_list(request: &Value) -> Result<Value, String> {
         }
         rows.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
         for (n, l, kg, q) in rows {
-            t += &format!("{},{},{q},{},{},{}\r\n", cell(&m.name), cell(&n.0), tidy(l, 1), tidy(kg * q as f64, 2), cell(n.1));
+            t += &row(&[cell(&m.name), cell(&words::numbers(&n.0, language)), q.to_string(), number(tidy(l, 1)), number(tidy(kg * q as f64, 2)), cell(n.1)]);
         }
         for (n, q) in counted(m.others.iter().cloned()) {
-            t += &format!("{},{},{q},,,{}\r\n", cell(&m.name), cell(&n.0), cell(n.1));
+            t += &row(&[cell(&m.name), cell(&words::numbers(&n.0, language)), q.to_string(), String::new(), String::new(), cell(n.1)]);
         }
     }
-    t += &format!("Total pipe,,,{},{},\r\n", tidy(length, 1), tidy(mass, 2));
+    t += &row(&[say("Total pipe").to_string(), String::new(), String::new(), number(tidy(length, 1)), number(tidy(mass, 2)), String::new()]);
     let name = "Cut List.csv";
     // (With its mark, so that spreadsheets read the ° right.)
     std::fs::write(std::path::Path::new(text(request, "work_dir")).join(name), format!("\u{feff}{t}")).map_err(|e| format!("The cut list could not be written: {e}"))?;

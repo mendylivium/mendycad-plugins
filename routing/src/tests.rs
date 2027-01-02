@@ -188,6 +188,13 @@ fn lists_and_equipment() {
     let a = answer(&q, &mut |_| Value::Null);
     let t = std::fs::read_to_string(dir.join("Cut List.csv")).unwrap();
     assert!(a["message"].as_str().unwrap().starts_with("1848 mm") && t.contains("\"Pipe DN50 60.3 x 3.6\",2,924,"), "{a} {t}");
+    assert!(t.starts_with("\u{feff}Route,Item,Quantity,Cut length (mm),Mass (kg),Reference\r\n") && t.contains("\r\nTotal pipe,,,1848,"), "{t}");
+    // In French: its words, decimal comma, and ; between the cells.
+    q["language"] = json!("fr-FR");
+    answer(&q, &mut |_| Value::Null);
+    let t = std::fs::read_to_string(dir.join("Cut List.csv")).unwrap();
+    assert!(t.starts_with("\u{feff}Parcours;Article;Quantité;Longueur de coupe (mm);Masse (kg);Référence\r\n") && t.contains("\"Tube DN50 60,3 x 3,6\";2;924;9,3;") && t.contains("\r\nTotal tube;;;1848;9,3;"), "{t}");
+    q["language"] = json!("en-US");
     std::fs::remove_dir_all(&dir).unwrap();
     q["command"] = json!("list");
     assert!(answer(&q, &mut |_| Value::Null)["panel"]["items"].as_array().unwrap().len() == 3);

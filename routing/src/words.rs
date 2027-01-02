@@ -16,7 +16,7 @@ const WORDS: &[(&str, [&str; 9])] = &[
     ("Cap", ["Tampão", "Tapón", "Kappe", "Bouchon", "管帽", "キャップ", "Заглушка", "Calotta", "캡"]),
     ("Saddle clamp", ["Colar de tomada", "Collarín de toma", "Anbohrschelle", "Collier de prise en charge", "鞍座", "サドル分水栓", "Седёлка", "Presa a staffa", "새들"]),
     ("Flange adapter", ["Adaptador de flange", "Portabridas con brida", "Bundbuchse mit Flansch", "Collet avec bride", "法兰接头", "フランジアダプタ", "Втулка с фланцем", "Collare con flangia", "플랜지 어댑터"]),
-    ("Union ball valve", ["Válvula de esfera com união", "Válvula de bola con unión", "Kugelhahn mit Verschraubung", "Vanne à bille union", "活接球阀", "ユニオンボールバルブ", "Кран шаровой с муфтами", "Valvola a sfera con bocchettoni", "유니온 볼 밸브"]),
+    ("Union ball valve", ["Válvula de esfera com união", "Válvula de bola con unión", "Kugelhahn mit Verschraubung", "Vanne à bille à raccords union", "活接球阀", "ユニオンボールバルブ", "Кран шаровой с муфтами", "Valvola a sfera con bocchettoni", "유니온 볼 밸브"]),
     ("Bolt set", ["Jogo de parafusos", "Juego de tornillos", "Schraubensatz", "Jeu de boulons", "螺栓组", "ボルトセット", "Комплект болтов", "Set di bulloni", "볼트 세트"]),
     ("Bolts", ["Parafusos", "Tornillos", "Schrauben", "Boulons", "螺栓", "ボルト", "Болты", "Bulloni", "볼트"]),
     ("Nuts", ["Porcas", "Tuercas", "Muttern", "Écrous", "螺母", "ナット", "Гайки", "Dadi", "너트"]),
@@ -31,11 +31,44 @@ const WORDS: &[(&str, [&str; 9])] = &[
     ("Pump", ["Bomba", "Bomba", "Pumpe", "Pompe", "泵", "ポンプ", "Насос", "Pompa", "펌프"]),
     ("Tank", ["Tanque", "Depósito", "Behälter", "Réservoir", "罐", "タンク", "Бак", "Serbatoio", "탱크"]),
 ];
+/// The headers of the cut list file, and its last row.
+const LIST: &[[&str; 10]] = &[
+    ["Route", "Rota", "Ruta", "Route", "Parcours", "管路", "ルート", "Маршрут", "Percorso", "경로"],
+    ["Item", "Item", "Artículo", "Artikel", "Article", "项目", "品目", "Изделие", "Articolo", "항목"],
+    ["Quantity", "Quantidade", "Cantidad", "Menge", "Quantité", "数量", "数量", "Количество", "Quantità", "수량"],
+    ["Cut length (mm)", "Comprimento de corte (mm)", "Longitud de corte (mm)", "Zuschnittlänge (mm)", "Longueur de coupe (mm)", "切割长度 (mm)", "切断長さ (mm)", "Длина реза (мм)", "Lunghezza di taglio (mm)", "절단 길이 (mm)"],
+    ["Mass (kg)", "Massa (kg)", "Masa (kg)", "Masse (kg)", "Masse (kg)", "质量 (kg)", "質量 (kg)", "Масса (кг)", "Massa (kg)", "질량 (kg)"],
+    ["Reference", "Código", "Referencia", "Bestellnummer", "Référence", "编号", "品番", "Обозначение", "Codice", "품번"],
+    ["Total pipe", "Total de tubo", "Total de tubo", "Rohr gesamt", "Total tube", "管道总计", "管 合計", "Труба, всего", "Totale tubo", "파이프 합계"],
+];
+
+fn nth(language: &str) -> Option<usize> {
+    LANGUAGES.iter().position(|l| language.split('-').next() == Some(l))
+}
+
+/// A word of the cut list in a language.
+pub fn listed(english: &'static str, language: &str) -> &'static str {
+    let k = nth(language).map_or(0, |k| k + 1);
+    LIST.iter().find(|r| r[0] == english).map_or(english, |r| r[k])
+}
+
+/// Is 440.8 written 440,8 there? Spreadsheets then want ; between the cells.
+pub fn comma(language: &str) -> bool {
+    matches!(language.split('-').next(), Some("pt" | "es" | "de" | "fr" | "ru" | "it"))
+}
+
+/// The numbers in a text as the language writes them.
+pub fn numbers(text: &str, language: &str) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let digit = |i: usize| c.get(i).is_some_and(|c| c.is_ascii_digit());
+    (0..c.len()).map(|i| if c[i] == '.' && comma(language) && i > 0 && digit(i - 1) && digit(i + 1) { ',' } else { c[i] }).collect()
+}
+
 const PIECES: [&str; 9] = [" pçs", " pzas", " Stk.", " pcs", "件", "個", " шт.", " pz", "개"];
 
 /// A part's name in a language, as "fr-FR": its first words; sizes stay.
 pub fn name(english: &str, language: &str) -> String {
-    let Some(k) = LANGUAGES.iter().position(|l| language.split('-').next() == Some(l)) else { return english.into() };
+    let Some(k) = nth(language) else { return english.into() };
     let Some((all, rest)) = WORDS.iter().find_map(|(e, all)| Some((all, english.strip_prefix(e).filter(|r| r.starts_with(' '))?))) else { return english.into() };
     let rest = rest.strip_suffix(" pcs").map_or(rest.to_string(), |r| format!("{r}{}", PIECES[k]));
     format!("{}{}", all[k], rest.replace(" to ", " x "))
@@ -49,7 +82,7 @@ mod tests {
     fn names_are_translated_and_sizes_stay() {
         assert_eq!(name("Elbow PVC-U d50 x 3.7 90°", "fr-FR"), "Coude PVC-U d50 x 3.7 90°");
         assert_eq!(name("Reducing bush PVC-U d63 to d50", "pt-BR"), "Bucha de redução PVC-U d63 x d50");
-        assert_eq!(name("Union ball valve PVC-U d63", "fr-FR"), "Vanne à bille union PVC-U d63");
+        assert_eq!(name("Union ball valve PVC-U d63", "fr-FR"), "Vanne à bille à raccords union PVC-U d63");
         assert_eq!(name("Bolt set M16 x 75, 4 pcs", "de-DE"), "Schraubensatz M16 x 75, 4 Stk.");
         assert_eq!(name("Gasket DN50 PN16, 3 mm", "fr-FR"), "Joint DN50 PN16, 3 mm");
         assert_eq!(name("Bolts M16 x 90, 4 pcs", "de-DE"), "Schrauben M16 x 90, 4 Stk.");
