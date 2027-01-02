@@ -21,7 +21,7 @@ pub fn paint_pipe(steps: &mut Vec<Value>) {
 }
 
 fn socket(name: &'static str, at: V, out: V, p: &Pipe) -> Port {
-    Port { name, at, out, size: p.label(), kind: "socket" }
+    Port { name, at, out, size: p.label(), kind: "socket", thick: 0.0 }
 }
 
 /// Turned from an outline of (along, radius) about a line through `at` in
@@ -244,7 +244,7 @@ pub fn adapter(p: &Pipe) -> Result<Part, String> {
     Ok(Part {
         name: format!("Flange adapter PVC-U {} {dn} PN16", p.label()),
         steps,
-        ports: vec![Port { name: "face", at: [0.0; 3], out: [-1.0, 0.0, 0.0], size: dn, kind: "flange" }, socket("pipe", [g.rib, 0.0, 0.0], [1.0, 0.0, 0.0], p)],
+        ports: vec![Port { name: "face", at: [0.0; 3], out: [-1.0, 0.0, 0.0], size: dn, kind: "flange", thick: clamped(p) }, socket("pipe", [g.rib, 0.0, 0.0], [1.0, 0.0, 0.0], p)],
         along: Along::X,
         length: g.rib,
         code: p.code("flange", ""),

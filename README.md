@@ -7,7 +7,7 @@ They are installed into the user's plugin folder.
 | Plugin | What it makes |
 | --- | --- |
 | [Keychain Generator](keychain-generator) | Name keychains to 3D print. The letters stand raised on a base that follows them, in one piece, with a key ring and an optional border. The base and the letters are separate bodies, each with its own color. |
-| [Routing](routing) | Pipes between the ports of an assembly, with elbows, flanges, valves, tees, reducers, saddle clamps and bolt sets in ISO and ASME sizes. A route is a feature that follows the equipment it is connected to. Glued PVC-U is included, and you can keep your own range file with your order references. Routes belong to a network, so each network can have its own view and sheet. With a library of parts to drag onto ports or, valves and tees, into the pipe of a route, an interference check and a cut list. |
+| [Routing](routing) | Pipes between the ports of an assembly, with elbows, flanges, valves, tees, reducers, saddle clamps, gaskets and bolts in ISO and ASME sizes. A route is a feature that follows the equipment it is connected to. Glued PVC-U is included, and you can keep your own range file with your order references. Routes belong to a network, so each network can have its own view and sheet. With a library of parts to drag onto ports or, valves, tees and flanges, into the pipe of a route, an interference check and a cut list. |
 
 ## How the catalog is made
 

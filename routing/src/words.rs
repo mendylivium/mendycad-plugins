@@ -18,6 +18,10 @@ const WORDS: &[(&str, [&str; 9])] = &[
     ("Flange adapter", ["Adaptador de flange", "Portabridas con brida", "Bundbuchse mit Flansch", "Collet avec bride", "法兰接头", "フランジアダプタ", "Втулка с фланцем", "Collare con flangia", "플랜지 어댑터"]),
     ("Union ball valve", ["Válvula de esfera com união", "Válvula de bola con unión", "Kugelhahn mit Verschraubung", "Vanne à bille union", "活接球阀", "ユニオンボールバルブ", "Кран шаровой с муфтами", "Valvola a sfera con bocchettoni", "유니온 볼 밸브"]),
     ("Bolt set", ["Jogo de parafusos", "Juego de tornillos", "Schraubensatz", "Jeu de boulons", "螺栓组", "ボルトセット", "Комплект болтов", "Set di bulloni", "볼트 세트"]),
+    ("Bolts", ["Parafusos", "Tornillos", "Schrauben", "Boulons", "螺栓", "ボルト", "Болты", "Bulloni", "볼트"]),
+    ("Nuts", ["Porcas", "Tuercas", "Muttern", "Écrous", "螺母", "ナット", "Гайки", "Dadi", "너트"]),
+    ("Washers", ["Arruelas", "Arandelas", "Scheiben", "Rondelles", "垫圈", "ワッシャー", "Шайбы", "Rondelle", "와셔"]),
+    ("Gasket", ["Junta", "Junta", "Dichtung", "Joint", "垫片", "ガスケット", "Прокладка", "Guarnizione", "개스킷"]),
     ("Weld neck flange", ["Flange de pescoço", "Brida de cuello", "Vorschweißflansch", "Bride à collerette", "对焊法兰", "突合せ溶接フランジ", "Фланец воротниковый", "Flangia a collarino", "웰드넥 플랜지"]),
     ("Slip-on flange", ["Flange sobreposto", "Brida deslizante", "Überschiebflansch", "Bride plate à souder", "平焊法兰", "差込み溶接フランジ", "Фланец плоский", "Flangia a sovrapposizione", "슬립온 플랜지"]),
     ("Blind flange", ["Flange cego", "Brida ciega", "Blindflansch", "Bride pleine", "盲法兰", "閉止フランジ", "Фланец глухой", "Flangia cieca", "블라인드 플랜지"]),
@@ -47,6 +51,8 @@ mod tests {
         assert_eq!(name("Reducing bush PVC-U d63 to d50", "pt-BR"), "Bucha de redução PVC-U d63 x d50");
         assert_eq!(name("Union ball valve PVC-U d63", "fr-FR"), "Vanne à bille union PVC-U d63");
         assert_eq!(name("Bolt set M16 x 75, 4 pcs", "de-DE"), "Schraubensatz M16 x 75, 4 Stk.");
+        assert_eq!(name("Gasket DN50 PN16, 3 mm", "fr-FR"), "Joint DN50 PN16, 3 mm");
+        assert_eq!(name("Bolts M16 x 90, 4 pcs", "de-DE"), "Schrauben M16 x 90, 4 Stk.");
         assert_eq!(name("Pipe with socket PVC-U d110 x 4.2 L6000", "fr-FR"), "Tube prémanchonné PVC-U d110 x 4.2 L6000");
         assert_eq!(name("Pipe PVC-U d63 x 4.7 L332", "en-US"), "Pipe PVC-U d63 x 4.7 L332");
         for n in ["Weld neck flange DN50 PN16", "Slip-on flange DN50 PN16", "Blind flange DN50 PN16", "Gate valve DN50 PN16", "Check valve DN50 PN16", "Cap DN50 60.3 x 3.6"] {

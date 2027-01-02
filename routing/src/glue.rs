@@ -3,7 +3,7 @@
 use crate::parts::{self, Part, Placed, glued, side};
 use crate::path::{V, add};
 use crate::sizes::Pipe;
-use crate::{Spot, size_of, sized, strange, text};
+use crate::{Spot, join, joint, size_of, sized, strange, text};
 use serde_json::Value;
 
 /// Two sockets that face each other need a pipe at least this long.
@@ -17,18 +17,19 @@ type Piece = (Part, bool, f64);
 
 /// What stands at an end of the route, from the point inwards: a flange
 /// adapter, and what leads from the size of the port to that of the pipe.
-pub fn end_pieces(spot: &Spot, last: bool, flange: bool, pipe: &Pipe, reduce: bool) -> Result<(Vec<Piece>, f64), String> {
+pub fn end_pieces(spot: &Spot, last: bool, flange: bool, pipe: &Pipe, reduce: bool, gasket: f64) -> Result<(Vec<Piece>, f64), String> {
     let own = size_of(spot, pipe.standard).filter(|_| reduce).unwrap_or(*pipe);
     let mut out: Vec<Piece> = vec![];
-    let mut at = if flange { 0.0 } else { -spot.depth };
+    let mut at = if flange { spot.gap(gasket) } else { -spot.depth };
     if flange {
         let mut a = glued::adapter(&own)?;
         a.ports.retain(|p| p.name == "face" && !spot.port);
         for q in &mut a.ports {
             q.name = if last { "end" } else { "start" };
         }
-        at += a.length;
-        out.push((a, false, 0.0));
+        let l = a.length;
+        out.push((a, false, at));
+        at += l;
     }
     if own.size.dn != pipe.size.dn {
         let socket = flange || spot.socket;
@@ -66,17 +67,20 @@ pub fn fitting(i: &Value, at: &Spot, pipe: &Pipe) -> Result<(Vec<Placed>, String
     let u = at.out.unwrap_or([0.0, 1.0, 0.0]);
     let turn = i["turn"].as_f64().unwrap_or(0.0);
     let mut out: Vec<Placed> = vec![];
-    let mut p = at.at;
+    // (Its stop, where the port is at the mouth.)
+    let mut p = if at.socket { add(at.at, u, -at.depth) } else { at.at };
     let flange = kind.starts_with("Flange") || kind.ends_with("flange");
     let mut socket = at.socket;
     if at.flanged {
         let mut a = glued::adapter(pipe)?;
         let l = a.length;
         a.ports.retain(|q| flange && q.name == "pipe");
-        out.push(Placed::new(if flange { "body" } else { "flange" }, a, p, u, side(u, 0.0)));
-        if at.port && i["bolts"].as_bool().unwrap_or(true) {
-            out.push(Placed::new("bolts", parts::bolts(pipe, Some(glued::clamped(pipe))), p, u, side(u, 0.0)));
+        if at.port {
+            let j = joint(i);
+            join(&mut out, "", pipe, j, (p, u, side(u, 0.0)), [at.thick, Some(glued::clamped(pipe))], false);
+            p = add(p, u, j.gasket);
         }
+        out.push(Placed::new(if flange { "body" } else { "flange" }, a, p, u, side(u, 0.0)));
         (p, socket) = (add(p, u, l), true);
     }
     if !(flange && at.flanged) {

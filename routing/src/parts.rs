@@ -17,6 +17,9 @@ const EDGE: f64 = 1.5;
 const DARK: V = [0.3, 0.32, 0.35];
 const STEM: V = [0.72, 0.73, 0.75];
 const RED: V = [0.75, 0.12, 0.1];
+/// Gaskets: of rubber between plastic collars, of fibre between steel.
+const RUBBER: V = [0.09, 0.09, 0.1];
+const FIBRE: V = [0.13, 0.42, 0.33];
 
 pub fn round(x: f64) -> f64 {
     (x * 1e4).round() / 1e4 + 0.0
@@ -39,6 +42,9 @@ pub struct Port {
     pub size: &'static str,
     /// "pipe": a pipe is welded to it; "flange": a flange is bolted to it.
     pub kind: &'static str,
+    /// What the bolts go through behind the face of a flange; 0: as thick as
+    /// flanges of its size are.
+    pub thick: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -110,7 +116,7 @@ impl Placed {
     pub fn step(&self, language: &str, group: Option<&str>) -> Value {
         let (x, z) = self.axes();
         let list = |v: V| json!(v.map(|c| (c * 1e9).round() / 1e9 + 0.0));
-        let ports: Vec<Value> = self.part.ports.iter().map(|p| json!({"name": p.name, "at": p.at.map(round), "direction": p.out, "size": p.size, "kind": p.kind, "depth": 0})).collect();
+        let ports: Vec<Value> = self.part.ports.iter().map(|p| json!({"name": p.name, "at": p.at.map(round), "direction": p.out, "size": p.size, "kind": p.kind, "depth": round(p.thick)})).collect();
         let name = words::name(&self.part.name, language);
         let mut args = json!({"tag": self.tag, "name": name, "steps": self.part.steps, "ports": ports, "position": list(self.at), "z_axis": list(z), "x_axis": list(x), "color": self.color});
         let mut properties = json!({});
@@ -180,8 +186,8 @@ pub fn elbow(p: &Pipe, radius: f64, angle: f64) -> Part {
             json!({"tool": "revolve", "args": {"sketch": "Section", "angle_deg": round(angle), "name": "Elbow"}}),
         ],
         ports: vec![
-            Port { name: "in", at: [0.0; 3], out: [0.0, 0.0, -1.0], size: p.label(), kind: "pipe" },
-            Port { name: "out", at: [r * (1.0 - c), 0.0, r * s], out: [s, 0.0, c], size: p.label(), kind: "pipe" },
+            Port { name: "in", at: [0.0; 3], out: [0.0, 0.0, -1.0], size: p.label(), kind: "pipe", thick: 0.0 },
+            Port { name: "out", at: [r * (1.0 - c), 0.0, r * s], out: [s, 0.0, c], size: p.label(), kind: "pipe", thick: 0.0 },
         ],
         along: Along::Z,
         length: r * (angle.to_radians() / 2.0).tan(),
@@ -413,25 +419,94 @@ fn root(p: &Pipe) -> f64 {
     (clear(p.flange()) - hub(p)).clamp(1.0, 6.0)
 }
 
-/// The bolts, washers and nuts of two flanges that meet at the origin; how
-/// thick the one toward +X is, if it is not a common one.
-pub fn bolts(p: &Pipe, thick: Option<f64>) -> Part {
+/// What holds two flanges together: the gasket between them, if any, and
+/// the bolts as one component, or as one for each article.
+#[derive(Clone, Copy, Debug)]
+pub struct Joint {
+    /// How thick the gasket is: the faces are that far apart. 0: none.
+    pub gasket: f64,
+    pub bolts: bool,
+    pub apart: bool,
+}
+
+/// Is this a part of a joint, that lies within the flanges?
+pub fn in_joint(tag: &str) -> bool {
+    ["bolts", "nuts", "washers", "gasket"].iter().any(|t| tag.ends_with(t))
+}
+
+/// The lengths hexagon bolts are made in, mm: ISO 4014 and ISO 4017. Longer
+/// ones go in steps of 20.
+const LENGTHS: [f64; 19] = [25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 80.0, 90.0, 100.0, 110.0, 120.0, 130.0, 140.0, 150.0, 160.0];
+
+/// The next length there is, mm, and how it is written: in inches by quarters
+/// up to 6, by halves above.
+fn bought(needed: f64, inches: bool) -> (f64, String) {
+    if inches {
+        let step = if needed > 152.4 { 2.0 } else { 4.0 };
+        let n = (needed / 25.4 * step - 1e-6).ceil() * 4.0 / step;
+        let (whole, rest) = ((n / 4.0).floor(), ["", "1/4", "1/2", "3/4"][(n as usize) % 4]);
+        return (n * 6.35, if rest.is_empty() { format!("{whole} in") } else { format!("{whole} {rest} in") });
+    }
+    let l = LENGTHS.into_iter().find(|l| *l >= needed - 1e-6).unwrap_or((needed / 20.0 - 1e-6).ceil() * 20.0);
+    (l, l.to_string())
+}
+
+/// The gasket between two flanges, from the origin along +X: as wide as the
+/// bolts leave room for (EN 1514-1, ASME B16.21).
+pub fn gasket(p: &Pipe, thick: f64) -> Part {
+    let (f, (d, _)) = (p.flange(), bolt(p));
+    let steel = crate::sizes::SIZES.iter().find(|s| s.pn16.circle == f.circle && s.pn16.od == f.od).filter(|_| p.glue().is_some());
+    let (inner, outer) = match p.standard {
+        Standard::Asme(_) => (p.od(), f.circle - d),
+        _ => (steel.map_or(p.od(), |s| s.iso.0).ceil(), f.circle - d - 2.0),
+    };
+    let flange = p.glue().and_then(|g| g.flange).unwrap_or(p.label());
+    let rated = if p.glue().is_some() { "PN16" } else { p.rating() };
+    let steps = block("Gasket", "right", vec![circle([0.0; 2], outer), circle([0.0; 2], inner)], 0.0, thick).into_iter().chain([color(if p.glue().is_some() { RUBBER } else { FIBRE })]).collect();
+    Part { name: format!("Gasket {flange} {rated}, {} mm", round(thick)), steps, ports: vec![], along: Along::X, length: thick, code: None }
+}
+
+/// The bolts, washers and nuts of two flanges, and what each is called in
+/// its tag. The face of the one under the heads is at the origin, the other
+/// is `gap` further along +X; each is as `thick` as said, or as a common one.
+pub fn bolts(p: &Pipe, thick: [Option<f64>; 2], gap: f64, apart: bool) -> Vec<(&'static str, Part)> {
     let (f, (d, size)) = (p.flange(), bolt(p));
-    let (washer, nut) = (d * 0.17, d * 0.85);
-    let (front, more) = (thick.unwrap_or(f.t), washer + nut + d * 0.3);
-    let (end, back) = (front + more, f.t + more);
+    // ISO 4014, 4032 and 7089, near enough for the others.
+    let (head, washer, nut) = (d * 0.625, if d < 12.5 { 2.5 } else { 3.0 }, d * 0.9);
+    let [near, far] = thick.map(|t| t.unwrap_or(f.t));
+    let far = gap + far;
+    // Two turns of the thread stand out of the nut.
+    let (long, told) = bought(near + far + 2.0 * washer + nut + d * 0.27, matches!(p.standard, Standard::Asme(_)));
     let at = || ring([0.0; 2], f.circle / 2.0, f.holes);
-    let mut s = vec![];
-    s.extend(block("Bolts", "right", at().map(|c| circle(c, d)).collect(), -back, back + end));
-    let washers: Vec<Value> = at().map(|c| circle(c, d * 1.75)).collect();
-    s.extend(block("Washers", "right", washers.clone(), front, washer));
-    s.extend(block("Washers behind", "right", washers, -f.t - washer, washer));
-    let nuts = hexes([0.0; 2], f.circle / 2.0, f.holes, d * 1.5);
-    s.extend(block("Nuts", "right", nuts.clone(), front + washer, nut));
-    s.extend(block("Nuts behind", "right", nuts, -f.t - washer - nut, nut));
-    s.push(color(DARK));
-    s.push(paint("Bolts", STEM));
-    Part { name: format!("Bolt set {size} x {}, {} pcs", (back + end).round(), f.holes), steps: s, ports: vec![], along: Along::X, length: 0.0, code: None }
+    let hexes = || hexes([0.0; 2], f.circle / 2.0, f.holes, d * 1.5);
+    let rings = || -> Vec<Value> { at().map(|c| circle(c, d * 1.85)).collect() };
+    let under = -near - washer;
+    let shanks: Vec<Value> = block("Bolts", "right", at().map(|c| circle(c, d)).collect(), under - head * 0.5, long + head * 0.5).into();
+    let heads = block("Heads", "right", hexes(), under - head, head);
+    let washers: Vec<Value> = block("Washers", "right", rings(), far, washer).into_iter().chain(block("Washers behind", "right", rings(), under, washer)).collect();
+    let nuts = block("Nuts", "right", hexes(), far + washer, nut);
+    let part = |name: String, steps: Vec<Value>| Part { name, steps, ports: vec![], along: Along::X, length: 0.0, code: None };
+    let n = f.holes;
+    if !apart {
+        let steps = shanks.into_iter().chain(washers).chain(heads).chain(nuts).chain([color(DARK), paint("Bolts", STEM)]).collect();
+        return vec![("bolts", part(format!("Bolt set {size} x {told}, {n} pcs"), steps))];
+    }
+    // (Each ring is a hole to what goes through it.)
+    let holed = |s: Vec<Value>, name: &str, from: f64, to: f64| {
+        let mut h = block(name, "right", at().map(|c| circle(c, d)).collect(), from, to - from);
+        h[1]["args"]["cut"] = true.into();
+        s.into_iter().chain(h).chain([color(STEM)]).collect::<Vec<_>>()
+    };
+    vec![
+        ("bolts", part(format!("Bolts {size} x {told}, {n} pcs"), shanks.into_iter().chain(heads).chain([color(DARK)]).collect())),
+        ("nuts", part(format!("Nuts {size}, {n} pcs"), holed(nuts.into(), "Threads", far + washer, far + washer + nut))),
+        ("washers", part(format!("Washers {size}, {} pcs", 2 * n), holed(washers, "Holes", under, far + washer))),
+    ]
+}
+
+/// How far the bolts of a joint stand out behind a flange that is this thick.
+pub fn stands_out(p: &Pipe, thick: f64) -> f64 {
+    thick + bolt(p).0 * 1.5 + 13.0
 }
 
 fn raised(f: &Flange) -> f64 {
@@ -454,7 +529,7 @@ pub fn set_back(p: &Pipe) -> f64 {
 pub fn flange(p: &Pipe, kind: Kind) -> Part {
     let f = p.flange();
     let (ro, rr, rp) = (f.od / 2.0, raised(f) / 2.0, p.od() / 2.0);
-    let face = Port { name: "face", at: [0.0; 3], out: [-1.0, 0.0, 0.0], size: p.label(), kind: "flange" };
+    let face = Port { name: "face", at: [0.0; 3], out: [-1.0, 0.0, 0.0], size: p.label(), kind: "flange", thick: 0.0 };
     let (hub, root) = (hub(p), root(p));
     let rim = |inner: f64| vec![[0.0, inner, 0.0], [0.0, rr, 0.0], [RAISED, rr, 0.0], [RAISED, ro, EDGE], [f.t, ro, EDGE]];
     let (what, outline, length) = match kind {
@@ -481,7 +556,7 @@ pub fn flange(p: &Pipe, kind: Kind) -> Part {
     steps.extend(holes("Bolt holes", "right", [0.0; 2], 0.0, f));
     let mut ports = vec![face];
     if kind != Kind::Blind {
-        ports.push(Port { name: "pipe", at: [length, 0.0, 0.0], out: [1.0, 0.0, 0.0], size: p.label(), kind: "pipe" });
+        ports.push(Port { name: "pipe", at: [length, 0.0, 0.0], out: [1.0, 0.0, 0.0], size: p.label(), kind: "pipe", thick: 0.0 });
     }
     let size = if kind == Kind::WeldNeck { p.full() } else { p.label().to_string() };
     Part { name: format!("{what} {size} {}", p.rating()), steps, ports, along: Along::X, length, code: None }
@@ -497,8 +572,8 @@ pub fn reducer(large: &Pipe, small: &Pipe) -> Part {
         name: format!("Reducer {} to {}", large.full(), small.full()),
         steps: turn("Body", Axis::X(0.0), &o, false).to_vec(),
         ports: vec![
-            Port { name: "large", at: [0.0; 3], out: [-1.0, 0.0, 0.0], size: large.label(), kind: "pipe" },
-            Port { name: "small", at: [h, 0.0, 0.0], out: [1.0, 0.0, 0.0], size: small.label(), kind: "pipe" },
+            Port { name: "large", at: [0.0; 3], out: [-1.0, 0.0, 0.0], size: large.label(), kind: "pipe", thick: 0.0 },
+            Port { name: "small", at: [h, 0.0, 0.0], out: [1.0, 0.0, 0.0], size: small.label(), kind: "pipe", thick: 0.0 },
         ],
         along: Along::X,
         length: h,
@@ -520,7 +595,7 @@ pub fn cap(p: &Pipe) -> Part {
     Part {
         name: format!("Cap {}", p.full()),
         steps: turn("Body", Axis::X(0.0), &Outline { start: [0.0, ro], segs }, false).to_vec(),
-        ports: vec![Port { name: "pipe", at: [0.0; 3], out: [-1.0, 0.0, 0.0], size: p.label(), kind: "pipe" }],
+        ports: vec![Port { name: "pipe", at: [0.0; 3], out: [-1.0, 0.0, 0.0], size: p.label(), kind: "pipe", thick: 0.0 }],
         along: Along::X,
         length: h,
         code: None,
@@ -530,7 +605,7 @@ pub fn cap(p: &Pipe) -> Part {
 /// An equal tee from the origin along +Z, its branch along +X.
 pub fn tee(p: &Pipe) -> Part {
     let c = p.size.tee;
-    let out = |name, at, out| Port { name, at, out, size: p.label(), kind: "pipe" };
+    let out = |name, at, out| Port { name, at, out, size: p.label(), kind: "pipe", thick: 0.0 };
     Part {
         name: format!("Tee {}", p.full()),
         steps: vec![
@@ -675,7 +750,7 @@ pub fn valve(p: &Pipe, kind: Valve) -> Part {
     };
     s.push(color([0.13, 0.3, 0.55]));
     s.extend(looks.into_iter().map(|(f, c)| paint(f, c)));
-    let end = |name, x: f64, out| Port { name, at: [x, 0.0, 0.0], out: [out, 0.0, 0.0], size: p.label(), kind: "flange" };
+    let end = |name, x: f64, out| Port { name, at: [x, 0.0, 0.0], out: [out, 0.0, 0.0], size: p.label(), kind: "flange", thick: 0.0 };
     Part { name: format!("{name} {} {}", p.label(), p.rating()), steps: s, ports: vec![end("in", 0.0, -1.0), end("out", l, 1.0)], along: Along::Up, length: l, code: None }
 }
 
@@ -744,7 +819,7 @@ pub fn pump(p: &Pipe) -> Part {
         s.push(paint(n, [0.2, 0.34, 0.55]));
     }
     s.extend([paint("Cover bolts", DARK), paint("Coupling guard", [0.95, 0.7, 0.1]), paint("Base", [0.24, 0.26, 0.29])]);
-    let port = |name, at, out| Port { name, at, out, size: p.label(), kind: "flange" };
+    let port = |name, at, out| Port { name, at, out, size: p.label(), kind: "flange", thick: 0.0 };
     Part {
         name: format!("Pump {} {}", p.label(), p.rating()),
         steps: s,
@@ -800,7 +875,7 @@ pub fn tank(p: &Pipe) -> Part {
     }
     s.push(color([0.74, 0.77, 0.8]));
     s.extend([paint("Legs", [0.3, 0.33, 0.37]), paint("Foot plates", [0.3, 0.33, 0.37]), paint("Manhole nuts", DARK)]);
-    let port = |name, y| Port { name, at: [end, y, 0.0], out: [1.0, 0.0, 0.0], size: p.label(), kind: "flange" };
+    let port = |name, y| Port { name, at: [end, y, 0.0], out: [1.0, 0.0, 0.0], size: p.label(), kind: "flange", thick: 0.0 };
     Part { name: format!("Tank {} {}", p.label(), p.rating()), steps: s, ports: vec![port("outlet", low), port("inlet", high)], along: Along::X, length: 0.0, code: None }
 }
 

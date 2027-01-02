@@ -12,7 +12,7 @@ fn free(at: V) -> Value {
 /// line meet, but for the two of the route.
 fn joined(r: &Route) {
     let mut ends: Vec<V> = vec![];
-    for p in r.pieces.iter().filter(|p| !p.tag.ends_with("bolts")) {
+    for p in r.pieces.iter().filter(|p| p.tag.ends_with("gasket") || !parts::in_joint(&p.tag)) {
         let l = p.part.length;
         if p.tag.starts_with("elbow") {
             // Its corner's two sides.
@@ -704,4 +704,124 @@ fn pipes_run_with_the_flow_and_belong_to_a_network() {
     i["network"] = json!("");
     let group = |data: Value| answer(&request(i.clone(), data), &mut |_| Value::Null)["edit"]["steps"][0]["args"]["group"].clone();
     assert_eq!((group(said["edit"]["data"].clone()), group(Value::Null)), (json!(""), Value::Null));
+}
+
+/// Two flanges stand apart by their gasket, and the pipe is cut for it.
+#[test]
+fn a_gasket_between_the_flanges() {
+    let mut i = json!({"points": [port([0.0; 3], [1.0, 0.0, 0.0], "DN50", "flange"), port([1000.0, 0.0, 0.0], [-1.0, 0.0, 0.0], "DN50", "flange")], "size": "As the port", "auto": false});
+    let none = route(&i).unwrap().length();
+    i["gasket"] = json!(3);
+    i["valves"] = json!([free([500.0, 0.0, 0.0])]);
+    let with = route(&i).unwrap();
+    joined(&with);
+    i["valves"] = json!([]);
+    let r = route(&i).unwrap();
+    joined(&r);
+    assert!((none - r.length() - 6.0).abs() < 1e-3, "{none} {}", r.length());
+    let named = |r: &Route, t: &str| r.pieces.iter().find(|p| p.tag == t).unwrap_or_else(|| panic!("{t}")).part.name.clone();
+    assert_eq!(named(&r, "startgasket"), "Gasket DN50 PN16, 3 mm");
+    // 18 + 3 + 18 with washers, nut and thread: 63.7.
+    assert_eq!(named(&r, "startbolts"), "Bolt set M16 x 65, 4 pcs");
+    assert_eq!(with.pieces.iter().filter(|p| p.tag.ends_with("gasket")).count(), 4);
+    assert!((r.length() - with.length() - 2.0 * (45.0 + 3.0) - 150.0).abs() < 1e-3);
+    // Each article in a row of its own.
+    i["bolt_rows"] = json!("Bolts, nuts and washers");
+    let r = route(&i).unwrap();
+    assert_eq!(["startbolts", "startnuts", "startwashers"].map(|t| named(&r, t)), ["Bolts M16 x 65, 4 pcs", "Nuts M16, 4 pcs", "Washers M16, 8 pcs"]);
+    // A port that says how thick its flange is.
+    i["points"][0]["port"]["depth"] = json!(40.0);
+    let r = route(&i).unwrap();
+    assert_eq!((named(&r, "startbolts"), named(&r, "endbolts")), ("Bolts M16 x 90, 4 pcs".into(), "Bolts M16 x 65, 4 pcs".into()));
+    joined(&r);
+}
+
+#[test]
+fn bolts_are_as_long_as_they_are_sold() {
+    for (standard, sizes) in [(Standard::Iso, SIZES), (Standard::Asme(40), SIZES)] {
+        for size in sizes {
+            let p = Pipe { size, standard };
+            for gap in [0.0, 1.5, 3.0, 10.0, 50.0] {
+                let set = parts::bolts(&p, [None, Some(90.0)], gap, false).remove(0).1;
+                let long = set.steps[1]["args"]["depth"].as_f64().unwrap();
+                let need = p.flange().t + 90.0 + gap;
+                assert!(long > need + 15.0 && long < need + 75.0, "{}: {long} for {need}", set.name);
+                let l = set.name.split(" x ").nth(1).unwrap().split(',').next().unwrap();
+                if standard == Standard::Iso {
+                    assert!(l.parse::<u32>().is_ok_and(|l| l % 10 == 0 || l < 70), "{l}");
+                } else {
+                    assert!(l.ends_with(" in"), "{l}");
+                }
+            }
+        }
+    }
+    let p = Pipe::of("NPS 2", Standard::Asme(40)).unwrap();
+    assert_eq!(parts::bolts(&p, [None; 2], 3.0, false)[0].1.name, "Bolt set 5/8 in x 2 3/4 in, 4 pcs");
+}
+
+/// A joint in the middle of a pipe, of steel and of plastic.
+#[test]
+fn a_joint_where_the_pipe_comes_apart() {
+    let dropped = |at: V, inputs: Value| json!({"kind": "free", "point": at, "item": {"id": "x", "inputs": inputs}});
+    let mut i = json!({"points": [free([0.0; 3]), free([2000.0, 0.0, 0.0])], "size": "DN50", "auto": false, "gasket": 3, "gap": 2, "flanged": [free([700.0, 0.0, 0.0]), dropped([1400.0, 0.0, 0.0], json!({"type": "Slip-on flange", "size": "DN50 (2 in)"}))]});
+    let r = route(&i).unwrap();
+    let has = |r: &Route, t: &str| r.pieces.iter().find(|p| p.tag == t).unwrap_or_else(|| panic!("{t}")).clone();
+    for t in ["joint1in", "joint1out", "joint1gasket", "joint1bolts", "joint2in"] {
+        has(&r, t);
+    }
+    assert!(has(&r, "joint1in").part.name.starts_with("Weld neck") && has(&r, "joint2out").part.name.starts_with("Slip-on"));
+    // Welds leave their gap; in a slip-on flange the pipe just ends.
+    assert_eq!(r.pieces.iter().filter(|p| p.cut.is_some()).count(), 3);
+    let set = parts::set_back(&r.pipe);
+    assert!((r.length() - (2000.0 - 2.0 * 45.0 - 2.0 * set - 6.0 - 4.0)).abs() < 1e-3, "{}", r.length());
+    i["gap"] = json!(0);
+    joined(&route(&i).unwrap());
+    i = json!({"points": [free([0.0; 3]), free([2000.0, 0.0, 0.0])], "standard": "PVC-U, PN16", "glued_size": "d63", "auto": false, "gasket": 3,
+        "flanged": [dropped([1000.0, 0.0, 0.0], json!({"glued_type": "Flange adapter", "standard": "PVC-U, PN16", "glued_size": "d63"}))]});
+    joined(&route(&i).unwrap());
+    i["saddles"] = json!([free([1060.0, 0.0, 0.0])]);
+    let r = route(&i).unwrap();
+    assert_eq!(has(&r, "joint1gasket").part.name, "Gasket DN50 PN16, 3 mm");
+    assert_eq!(has(&r, "joint1bolts").part.name, "Bolt set M16 x 90, 4 pcs");
+    // The gasket is in the middle, and the clamp beside the bolts.
+    assert!((has(&r, "joint1gasket").at[0] - 998.5).abs() < 1e-9);
+    assert!(has(&r, "saddle1").at[0] > 1000.0 + 1.5 + parts::glued::clamped(&r.pipe));
+    // No clamp of steel in it.
+    i["flanged"] = json!([dropped([1000.0, 0.0, 0.0], json!({"type": "Slip-on flange", "size": "DN50 (2 in)"}))]);
+    assert!(route(&i).err().unwrap().contains("Flanged joint 1"));
+}
+
+/// A socket given by its mouth and how deep it is, as by a Connection Point:
+/// what goes into it ends at the stop, as where the port is at the stop.
+#[test]
+fn a_socket_by_its_mouth() {
+    let at = |x: f64, depth: f64| {
+        let mut p = port([x, 0.0, 0.0], [1.0, 0.0, 0.0], "d63", "socket");
+        p["port"]["depth"] = json!(depth);
+        p
+    };
+    let coupling = |p: Value| fitting(&json!({"at": [p], "glued_type": "Coupling", "standard": "PVC-U, PN16"})).unwrap().0.iter().map(|p| p.at[0]).collect::<Vec<_>>();
+    assert_eq!(coupling(at(0.0, 0.0)), coupling(at(38.0, 38.0)));
+    let line = |p: Value| route(&json!({"points": [p, free([1000.0, 0.0, 0.0])], "standard": "PVC-U, PN16", "glued_size": "As the port", "auto": false})).unwrap().length();
+    assert!((line(at(0.0, 0.0)) - line(at(38.0, 38.0))).abs() < 1e-6);
+    // A pipe thread has the size of its pipe.
+    assert_eq!(sized("G 1 1/2", Standard::Iso).unwrap().size.dn, "DN40");
+    assert!(sized("G 9", Standard::Iso).is_none());
+}
+
+/// Fittings on a flange, with their gasket.
+#[test]
+fn fittings_behind_a_gasket() {
+    for kind in ["Weld neck flange", "Slip-on flange", "Blind flange", "Gate valve", "Tee", "Elbow 90°", "Cap"] {
+        let at = |gasket: f64| {
+            let i = json!({"at": [port([0.0; 3], [1.0, 0.0, 0.0], "DN50", "flange")], "type": kind, "gasket": gasket});
+            let p = fitting(&i).unwrap().0;
+            (p.iter().find(|p| p.tag == "body").unwrap().at[0], p.iter().filter(|p| p.tag.ends_with("gasket")).count())
+        };
+        let (a, b) = (at(0.0), at(3.0));
+        assert_eq!((b.0 - a.0, a.1, b.1), (3.0, 0, if kind == "Gate valve" { 2 } else { 1 }), "{kind}");
+    }
+    let i = json!({"at": [port([0.0; 3], [1.0, 0.0, 0.0], "DN50", "flange")], "glued_type": "Flange adapter", "standard": "PVC-U, PN16", "gasket": 3});
+    let p = fitting(&i).unwrap().0;
+    assert_eq!(p.iter().find(|p| p.tag == "body").unwrap().at[0], 3.0);
 }

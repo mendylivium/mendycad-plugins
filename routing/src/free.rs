@@ -142,7 +142,7 @@ pub fn take(request: &Value, i: &Value, own: Option<u64>, data: &Value, key: &st
     if key == "points" && pairs.len() > 1 {
         let cost = |pair: (usize, usize)| {
             let mut v = put(pair);
-            (v["valves"], v["tees"], v["solution"], v["bolts"]) = (json!([]), json!([]), json!(1), json!(false));
+            (v["valves"], v["tees"], v["flanged"], v["solution"], v["bolts"]) = (json!([]), json!([]), json!([]), json!(1), json!(false));
             let r = route_in(&v, &Around { boxes: around.boxes.clone(), ..Default::default() }).ok()?;
             Some((r.warnings(), r.effort()))
         };

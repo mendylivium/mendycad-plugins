@@ -13,10 +13,16 @@ A route starts and ends at **ports**: a place, a direction out of the part, a si
 `get_state` lists the ports of each component. Kinds: `flange` (a flange is bolted to it), `pipe`
 (a pipe is welded or glued to it) and `socket` (a plastic pipe goes into it: the place of the port is
 where the pipe stops inside). Sizes: `DN15` to `DN200`, or `NPS 1/2` to `NPS 8`; for plastic pipe its
-outside diameter, `d16` to `d160`. A port of any
+outside diameter, `d16` to `d160`. The `depth` of a `flange` port is how thick that flange is, for the
+length of its bolts; without it, it is as thick as flanges of its size are. A port of any
 other size is an error with **size** "As the port": say which size to use, and tell the user.
 
-- Equipment without ports: open its part and give it some with `set_ports`, for example
+- Equipment without ports: open its part and give each place a **Connection Point** (Mendy CAD 0.23 or
+  later), which follows the part: `add_feature` with `{"Extra": {"ConnectPoint": {"at": {"Face": [x, y, z]}}}}`, a
+  point on the flat face of a flange or in the cylinder of a socket, or `{"Edge": [x, y, z]}` on the round edge of a
+  nozzle. The kind, size and depth are proposed from the model: check them in `get_state`. `"both": true`
+  gives the other end of a valve one, too. The user has it under Reference Geometry.
+- Or type them with `set_ports`, for example
   `{"ports": [{"name": "outlet", "at": [0, 250, 0], "direction": [0, 1, 0], "size": "DN50", "kind": "flange"}]}`.
   `at` is the middle of the flange's face, `direction` points out of the part.
 - No equipment yet: `plugin_routing_equipment` makes a simple pump or tank with ports.
@@ -46,6 +52,10 @@ needs:
 - A valve or a tee of the library (`library_items` with its item and `at` on the middle of a pipe) goes
   into the route of that pipe, as a point more of **valves** or **tees**. It keeps its own type, in the
   size of the pipe. Deleting the component closes the pipe again.
+- **flanged** are points on the pipes where they have to come apart again, beside a pump or a filter: the
+  pipe is cut, and gets two flanges with their gasket and bolts. `flanged_type` "Weld neck" or "Slip-on" for
+  steel. A weld neck flange, slip-on flange or flange adapter of the library that is put on the middle of a
+  pipe does the same.
 - **saddles** are points where a clamp with a branch goes round the pipe, which is drilled and not
   cut: for a small branch on a big line, or on one that is there already. The branch is at most three
   quarters of the pipe. `saddle_size` (steel) or `glued_saddle` (plastic) is its size, `saddle_turn` or
@@ -55,8 +65,12 @@ needs:
 - **network** "Drain" is a name for several routes and fittings: they are one group of the assembly,
   that can be hidden, colored and drawn alone (`component_group`, `only` of `drawing_view`,
   `drawing_group_sheets`).
-- **bolts** (on): a set of bolts, washers and nuts at each joint of two flanges, one component for
-  each joint, named by its size and count for the bill of materials.
+- **gasket** (3) is how thick the gasket at each joint of two flanges is, with a part and a row of its
+  own. The faces stand that far apart and the pipes are cut for it. 0: none. Equipment that is mated to a
+  flange by hand has to stand as far off.
+- **bolts** (on): bolts, washers and nuts at each joint of two flanges, in the next length that is sold.
+  **bolt_rows** "One set for each joint" is one component for each; "Bolts, nuts and washers" gives each of
+  them a component and a row in the bill of materials, as they are bought.
 - **stock** 6000 splits longer pipes; **gap** leaves room for the weld root.
 
 A route follows the components its points are on. Do not move its pipes: change the route, with

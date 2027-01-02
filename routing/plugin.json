@@ -1,6 +1,6 @@
 {
   "name": "Routing",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "author": "Mendy CAD",
   "icon": "icons/pipe.png",
   "about": "Pipes with elbows, flanges, valves, tees, saddle clamps and reducers between the ports of an assembly. A route is a feature that follows the equipment it is connected to. Steel in ISO and ASME sizes, and glued PVC-U; with a library of parts to drag onto ports and a cut list.",
@@ -307,16 +307,42 @@
           }
         },
         {
+          "id": "gasket",
+          "label": "Gasket",
+          "default": 3,
+          "before": 0,
+          "min": 0,
+          "max": 50,
+          "step": 0.5,
+          "unit": "mm",
+          "about": "How thick the gasket between two flanges is. The faces stand that far apart, and the pipes are cut for it. 0: none."
+        },
+        {
           "id": "bolts",
           "label": "Bolts and nuts",
           "kind": "bool",
           "default": true,
-          "about": "A set of bolts at each joint of two flanges, with washers and nuts."
+          "about": "At each joint of two flanges, with washers and nuts. They have the next length there is: ISO 4014 and ISO 4017, or quarters of an inch."
+        },
+        {
+          "id": "bolt_rows",
+          "label": "In lists",
+          "kind": "choice",
+          "options": [
+            "One set for each joint",
+            "Bolts, nuts and washers"
+          ],
+          "show": {
+            "bolts": [
+              true
+            ]
+          },
+          "about": "One set for each joint: one component, with one row in the bill of materials. Bolts, nuts and washers: a component and a row for each, as they are bought."
         },
         {
           "id": "g_line",
           "kind": "group",
-          "label": "Valves and Tees",
+          "label": "Valves, Joints and Tees",
           "icon": "icons/valve.png",
           "closed": true,
           "about": "In the pipes of this route, which are cut for them."
@@ -354,6 +380,39 @@
           "step": 15,
           "unit": "°",
           "about": "Round the pipe, from up."
+        },
+        {
+          "id": "flanged",
+          "label": "Flanged joints",
+          "kind": "points",
+          "makes": "joint",
+          "about": "Click on the pipes of the route where they have to come apart again, or drop a flange there from the library. The pipe is cut, and gets two flanges with their gasket and bolts."
+        },
+        {
+          "id": "flanged_type",
+          "label": "Type",
+          "kind": "choice",
+          "options": [
+            "Weld neck",
+            "Slip-on"
+          ],
+          "show": {
+            "standard": [
+              "ISO, PN16",
+              "ASME Sch 40",
+              "ASME Sch 80"
+            ]
+          }
+        },
+        {
+          "id": "flanged_turn",
+          "label": "Joint angle",
+          "default": 0,
+          "min": -360,
+          "max": 360,
+          "step": 15,
+          "unit": "°",
+          "about": "Of the bolt holes, round the pipe."
         },
         {
           "id": "tees",
@@ -760,11 +819,37 @@
           "about": "A name for several routes and fittings, as Sector 1 or Drain: one group of the assembly. Empty: none."
         },
         {
+          "id": "gasket",
+          "label": "Gasket",
+          "default": 3,
+          "before": 0,
+          "min": 0,
+          "max": 50,
+          "step": 0.5,
+          "unit": "mm",
+          "about": "How thick the gasket between two flanges is. The faces stand that far apart, and the pipes are cut for it. 0: none."
+        },
+        {
           "id": "bolts",
           "label": "Bolts and nuts",
           "kind": "bool",
           "default": true,
-          "about": "A set of bolts at each joint of two flanges, with washers and nuts."
+          "about": "At each joint of two flanges, with washers and nuts. They have the next length there is: ISO 4014 and ISO 4017, or quarters of an inch."
+        },
+        {
+          "id": "bolt_rows",
+          "label": "In lists",
+          "kind": "choice",
+          "options": [
+            "One set for each joint",
+            "Bolts, nuts and washers"
+          ],
+          "show": {
+            "bolts": [
+              true
+            ]
+          },
+          "about": "One set for each joint: one component, with one row in the bill of materials. Bolts, nuts and washers: a component and a row for each, as they are bought."
         },
         {
           "id": "turn",
@@ -899,6 +984,13 @@
         "inputs": {
           "type": "Weld neck flange",
           "size": "DN25 (1 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "flanged",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -910,6 +1002,13 @@
         "inputs": {
           "type": "Weld neck flange",
           "size": "DN40 (1 1/2 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "flanged",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -921,6 +1020,13 @@
         "inputs": {
           "type": "Weld neck flange",
           "size": "DN50 (2 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "flanged",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -932,6 +1038,13 @@
         "inputs": {
           "type": "Weld neck flange",
           "size": "DN80 (3 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "flanged",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -943,6 +1056,13 @@
         "inputs": {
           "type": "Weld neck flange",
           "size": "DN100 (4 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "flanged",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -954,6 +1074,13 @@
         "inputs": {
           "type": "Slip-on flange",
           "size": "DN25 (1 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "flanged",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -965,6 +1092,13 @@
         "inputs": {
           "type": "Slip-on flange",
           "size": "DN40 (1 1/2 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "flanged",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -976,6 +1110,13 @@
         "inputs": {
           "type": "Slip-on flange",
           "size": "DN50 (2 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "flanged",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -987,6 +1128,13 @@
         "inputs": {
           "type": "Slip-on flange",
           "size": "DN80 (3 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "flanged",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -998,6 +1146,13 @@
         "inputs": {
           "type": "Slip-on flange",
           "size": "DN100 (4 in)"
+        },
+        "into": {
+          "command": "route",
+          "input": "flanged",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -2145,6 +2300,13 @@
           "glued_type": "Flange adapter",
           "standard": "PVC-U, PN16",
           "glued_size": "d20"
+        },
+        "into": {
+          "command": "route",
+          "input": "flanged",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -2157,6 +2319,13 @@
           "glued_type": "Flange adapter",
           "standard": "PVC-U, PN16",
           "glued_size": "d32"
+        },
+        "into": {
+          "command": "route",
+          "input": "flanged",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -2169,6 +2338,13 @@
           "glued_type": "Flange adapter",
           "standard": "PVC-U, PN16",
           "glued_size": "d50"
+        },
+        "into": {
+          "command": "route",
+          "input": "flanged",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -2181,6 +2357,13 @@
           "glued_type": "Flange adapter",
           "standard": "PVC-U, PN16",
           "glued_size": "d63"
+        },
+        "into": {
+          "command": "route",
+          "input": "flanged",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {
@@ -2193,6 +2376,13 @@
           "glued_type": "Flange adapter",
           "standard": "PVC-U, PN16",
           "glued_size": "d110"
+        },
+        "into": {
+          "command": "route",
+          "input": "flanged",
+          "on": [
+            "pipe"
+          ]
         }
       },
       {

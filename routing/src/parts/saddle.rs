@@ -60,7 +60,7 @@ pub fn saddle(p: &Pipe, b: &Pipe) -> Part {
     Part {
         name: format!("Saddle clamp {} x {}", if glue.is_some() { format!("PVC-U {}", p.label()) } else { p.label().to_string() }, b.label()),
         steps: s,
-        ports: vec![Port { name: "branch", at: [mid, 0.0, stop], out: [0.0, 0.0, 1.0], size: b.label(), kind }],
+        ports: vec![Port { name: "branch", at: [mid, 0.0, stop], out: [0.0, 0.0, 1.0], size: b.label(), kind, thick: 0.0 }],
         along: Along::X,
         length: w,
         code: p.code("saddle", b.label()),
