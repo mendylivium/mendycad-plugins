@@ -77,7 +77,7 @@ pub fn fitting(i: &Value, at: &Spot, pipe: &Pipe) -> Result<(Vec<Placed>, String
         a.ports.retain(|q| flange && q.name == "pipe");
         if at.port {
             let j = joint(i);
-            join(&mut out, "", pipe, j, (p, u, side(u, 0.0)), [at.thick, Some(glued::clamped(pipe))], false);
+            join(&mut out, "", pipe, j, (p, u, side(u, 0.0)), [at.thick, Some(glued::clamped(pipe))], false)?;
             p = add(p, u, j.gasket);
         }
         out.push(Placed::new(if flange { "body" } else { "flange" }, a, p, u, side(u, 0.0)));

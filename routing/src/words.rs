@@ -64,13 +64,20 @@ pub fn numbers(text: &str, language: &str) -> String {
     (0..c.len()).map(|i| if c[i] == '.' && comma(language) && i > 0 && digit(i - 1) && digit(i + 1) { ',' } else { c[i] }).collect()
 }
 
+/// What bolts are made of, in the names.
+const ZINC: [&str; 9] = ["zincado", "galvanizado", "verzinkt", "zingué", "镀锌", "亜鉛めっき", "оцинкованные", "zincato", "아연도금"];
+
 const PIECES: [&str; 9] = [" pçs", " pzas", " Stk.", " pcs", "件", "個", " шт.", " pz", "개"];
 
 /// A part's name in a language, as "fr-FR": its first words; sizes stay.
 pub fn name(english: &str, language: &str) -> String {
     let Some(k) = nth(language) else { return english.into() };
     let Some((all, rest)) = WORDS.iter().find_map(|(e, all)| Some((all, english.strip_prefix(e).filter(|r| r.starts_with(' '))?))) else { return english.into() };
-    let rest = rest.strip_suffix(" pcs").map_or(rest.to_string(), |r| format!("{r}{}", PIECES[k]));
+    let rest = match rest.split_once(" pcs") {
+        Some((r, grade)) => format!("{r}{}{grade}", PIECES[k]),
+        None => rest.to_string(),
+    };
+    let rest = rest.replace("zinc plated", ZINC[k]);
     format!("{}{}", all[k], rest.replace(" to ", " x "))
 }
 
@@ -86,6 +93,8 @@ mod tests {
         assert_eq!(name("Bolt set M16 x 75, 4 pcs", "de-DE"), "Schraubensatz M16 x 75, 4 Stk.");
         assert_eq!(name("Gasket DN50 PN16, 3 mm", "fr-FR"), "Joint DN50 PN16, 3 mm");
         assert_eq!(name("Bolts M16 x 90, 4 pcs", "de-DE"), "Schrauben M16 x 90, 4 Stk.");
+        assert_eq!(name("Bolt set M16 x 90, 4 pcs, 8.8 zinc plated", "de-DE"), "Schraubensatz M16 x 90, 4 Stk., 8.8 verzinkt");
+        assert_eq!(name("Nuts M16, A2-70", "fr-FR"), "Écrous M16, A2-70");
         assert_eq!(name("Pipe with socket PVC-U d110 x 4.2 L6000", "fr-FR"), "Tube prémanchonné PVC-U d110 x 4.2 L6000");
         assert_eq!(name("Pipe PVC-U d63 x 4.7 L332", "en-US"), "Pipe PVC-U d63 x 4.7 L332");
         for n in ["Weld neck flange DN50 PN16", "Slip-on flange DN50 PN16", "Blind flange DN50 PN16", "Gate valve DN50 PN16", "Check valve DN50 PN16", "Cap DN50 60.3 x 3.6"] {

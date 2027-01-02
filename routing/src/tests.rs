@@ -195,6 +195,18 @@ fn lists_and_equipment() {
     let t = std::fs::read_to_string(dir.join("Cut List.csv")).unwrap();
     assert!(t.starts_with("\u{feff}Parcours;Article;Quantité;Longueur de coupe (mm);Masse (kg);Référence\r\n") && t.contains("\"Tube DN50 60,3 x 3,6\";2;924;9,3;") && t.contains("\r\nTotal tube;;;1848;9,3;"), "{t}");
     q["language"] = json!("en-US");
+    // Issue #89: of two joints, each with one set of bolts, what to buy.
+    let was = q["features"][0]["inputs"].clone();
+    for (k, v) in [("flanged", json!([free([0.0, 400.0, 0.0]), free([500.0, 1000.0, 0.0])])), ("gasket", json!(3)), ("bolt_rows", json!("One set for each joint")), ("bolt_material", json!("Steel 8.8, zinc plated"))] {
+        q["features"][0]["inputs"][k] = v;
+    }
+    answer(&q, &mut |_| Value::Null);
+    let t = std::fs::read_to_string(dir.join("Cut List.csv")).unwrap();
+    for row in ["\"Bolts M16 x 65, 8.8 zinc plated\",8,", "\"Nuts M16, 8 zinc plated\",8,", "\"Washers M16, zinc plated\",16,", "\"Gasket DN50 PN16, 3 mm\",2,"] {
+        assert!(t.contains(row), "{row} {t}");
+    }
+    assert!(!t.contains("Bolt set"), "{t}");
+    q["features"][0]["inputs"] = was;
     std::fs::remove_dir_all(&dir).unwrap();
     q["command"] = json!("list");
     assert!(answer(&q, &mut |_| Value::Null)["panel"]["items"].as_array().unwrap().len() == 3);
@@ -743,13 +755,74 @@ fn a_gasket_between_the_flanges() {
     joined(&r);
 }
 
+const JOINT: Joint = Joint { gasket: 3.0, bolts: true, apart: false, size: None, long: None, grade: None };
+
+/// Their material, size and length may be chosen, and have to fit.
+#[test]
+fn bolts_may_be_chosen() {
+    let mut i = json!({"points": [free([0.0; 3]), free([2000.0, 0.0, 0.0])], "size": "DN50", "auto": false, "gasket": 3, "flanged": [free([1000.0, 0.0, 0.0])], "bolt_size": "Automatic", "bolt_length": "Automatic", "bolt_material": "Not given"});
+    let names = |i: &Value| -> Vec<String> { route(i).unwrap().pieces.iter().filter(|p| ["bolts", "nuts", "washers"].iter().any(|t| p.tag.ends_with(t))).map(|p| p.part.name.clone()).collect() };
+    assert_eq!(names(&i), ["Bolt set M16 x 65, 4 pcs"]);
+    i["bolt_material"] = json!("Stainless steel A2-70");
+    i["bolt_length"] = json!("80 mm");
+    assert_eq!(names(&i), ["Bolt set M16 x 80, 4 pcs, A2-70"]);
+    i["bolt_size"] = json!("M12");
+    i["bolt_rows"] = json!("Bolts, nuts and washers");
+    i["bolt_material"] = json!("Steel 8.8, zinc plated");
+    assert_eq!(names(&i), ["Bolts M12 x 80, 4 pcs, 8.8 zinc plated", "Nuts M12, 4 pcs, 8 zinc plated", "Washers M12, 8 pcs, zinc plated"]);
+    assert_eq!(parts::pieces("Nuts M12, 4 pcs, 8 zinc plated"), Some(("Nuts M12, 8 zinc plated".into(), 4)));
+    assert_eq!(parts::pieces("Gasket DN50 PN16, 3 mm"), None);
+    let wrong = |i: &Value| route(i).err().unwrap();
+    i["bolt_length"] = json!("55 mm");
+    assert_eq!(wrong(&i), "Flanged joint 1: M12 bolts of 55 mm are too short: flanges of 18 and 18 mm, a gasket of 3 mm, washers and nut need at least 60 mm.");
+    i["bolt_length"] = json!("60 mm");
+    names(&i);
+    i["bolt_size"] = json!("M20");
+    assert_eq!(wrong(&i), "Flanged joint 1: M20 bolts do not go through the holes of a DN50 PN16 flange, which are 18 mm. M16 is the largest that does.");
+    (i["size"], i["bolt_size"]) = (json!("DN200"), json!("M10"));
+    assert!(wrong(&i).contains("too thin"), "{}", wrong(&i));
+    // Bolts in inches have their own lengths; metric ones fit there too.
+    i = json!({"points": [free([0.0; 3]), free([2000.0, 0.0, 0.0])], "size": "NPS 2", "standard": "ASME Sch 40", "auto": false, "gasket": 3, "flanged": [free([1000.0, 0.0, 0.0])], "bolt_length": "3 1/4 in"});
+    assert_eq!(names(&i), ["Bolt set 5/8 in x 3 1/4 in, 4 pcs"]);
+    i["bolt_length"] = json!("80 mm");
+    assert!(wrong(&i).contains("made in inches") && wrong(&i).contains("at least 2 3/4 in long"), "{}", wrong(&i));
+    i["bolt_size"] = json!("M16");
+    assert_eq!(names(&i), ["Bolt set M16 x 80, 4 pcs"]);
+    i["bolt_length"] = json!("3 in");
+    assert!(wrong(&i).contains("made in millimetres") && wrong(&i).contains("at least 70 mm long"), "{}", wrong(&i));
+    // A fitting on a flange port: the same.
+    let port = json!({"kind": "port", "point": [0.0, 0.0, 0.0], "direction": [0.0, 1.0, 0.0], "port": {"name": "a", "kind": "flange", "size": "DN50"}});
+    let f = json!({"type": "Gate valve", "at": [port], "gasket": 3, "bolt_length": "40 mm", "bolt_material": "Stainless steel A4-70"});
+    assert!(fitting(&f).err().unwrap().starts_with("M16 bolts of 40 mm are too short"));
+    // Every choice of the command is known.
+    let m: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
+    for c in m["commands"].as_array().unwrap() {
+        for input in c["inputs"].as_array().into_iter().flatten() {
+            let options = input["options"].as_array().into_iter().flatten().filter_map(Value::as_str).skip(1);
+            match input["id"].as_str().unwrap_or_default() {
+                "bolt_length" => {
+                    for o in options {
+                        let l = parts::Long::read(o).unwrap_or_else(|| panic!("{o}"));
+                        let (size, standard) = (SIZES.iter().find(|s| s.dn == "DN15").unwrap(), if matches!(l, parts::Long::Mm(_)) { Standard::Iso } else { Standard::Asme(40) });
+                        let p = Pipe { size, standard };
+                        let made = parts::bolts(&p, [Some(8.0); 2], &Joint { gasket: 0.0, long: Some(l), ..JOINT }).unwrap();
+                        assert!(made[0].1.name.contains(&format!(" x {}, ", o.trim_end_matches(" mm"))), "{o}: {}", made[0].1.name);
+                    }
+                }
+                "bolt_material" => options.for_each(|o| assert!(parts::Grade::read(o).is_some(), "{o}")),
+                _ => {}
+            }
+        }
+    }
+}
+
 #[test]
 fn bolts_are_as_long_as_they_are_sold() {
     for (standard, sizes) in [(Standard::Iso, SIZES), (Standard::Asme(40), SIZES)] {
         for size in sizes {
             let p = Pipe { size, standard };
             for gap in [0.0, 1.5, 3.0, 10.0, 50.0] {
-                let set = parts::bolts(&p, [None, Some(90.0)], gap, false).remove(0).1;
+                let set = parts::bolts(&p, [None, Some(90.0)], &Joint { gasket: gap, ..JOINT }).unwrap().remove(0).1;
                 let long = set.steps[1]["args"]["depth"].as_f64().unwrap();
                 let need = p.flange().t + 90.0 + gap;
                 assert!(long > need + 15.0 && long < need + 75.0, "{}: {long} for {need}", set.name);
@@ -763,7 +836,7 @@ fn bolts_are_as_long_as_they_are_sold() {
         }
     }
     let p = Pipe::of("NPS 2", Standard::Asme(40)).unwrap();
-    assert_eq!(parts::bolts(&p, [None; 2], 3.0, false)[0].1.name, "Bolt set 5/8 in x 2 3/4 in, 4 pcs");
+    assert_eq!(parts::bolts(&p, [None; 2], &JOINT).unwrap()[0].1.name, "Bolt set 5/8 in x 2 3/4 in, 4 pcs");
 }
 
 /// A joint in the middle of a pipe, of steel and of plastic.

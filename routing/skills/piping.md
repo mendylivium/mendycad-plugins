@@ -70,7 +70,11 @@ needs:
   flange by hand has to stand as far off.
 - **bolts** (on): bolts, washers and nuts at each joint of two flanges, in the next length that is sold.
   **bolt_rows** "One set for each joint" is one component for each; "Bolts, nuts and washers" gives each of
-  them a component and a row in the bill of materials, as they are bought.
+  them a component and a row in the bill of materials. The cut list counts them one by one either way.
+  **bolt_material** "Stainless steel A2-70" is written in their names, as `Bolt set M16 x 90, 4 pcs, A2-70`.
+  **bolt_size** "M12" and **bolt_length** "80 mm" (or "3 1/4 in" for bolts in inches) take the place of the
+  automatic ones: leave these out unless the user asks for some. One that does not go through the holes, or
+  is too short, is an error that says what fits.
 - **stock** 6000 splits longer pipes; **gap** leaves room for the weld root.
 
 A route follows the components its points are on. Do not move its pipes: change the route, with

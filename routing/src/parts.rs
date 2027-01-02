@@ -427,6 +427,83 @@ pub struct Joint {
     pub gasket: f64,
     pub bolts: bool,
     pub apart: bool,
+    /// How thick the bolts are, as M16, and how long they are, where the
+    /// user has chosen that.
+    pub size: Option<f64>,
+    pub long: Option<Long>,
+    pub grade: Option<Grade>,
+}
+
+/// A length that was chosen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Long {
+    Mm(f64),
+    /// In quarters of an inch.
+    Quarters(f64),
+}
+
+impl Long {
+    /// As "65 mm" or "2 3/4 in".
+    pub fn read(s: &str) -> Option<Long> {
+        if let Some(mm) = s.strip_suffix(" mm") {
+            return mm.parse().ok().map(Long::Mm);
+        }
+        let mut n = 0.0;
+        for w in s.strip_suffix(" in")?.split(' ') {
+            n += match w.split_once('/') {
+                Some((a, b)) => a.parse::<f64>().ok()? / b.parse::<f64>().ok()?,
+                None => w.parse().ok()?,
+            };
+        }
+        Some(Long::Quarters(n * 4.0))
+    }
+
+    fn mm(self) -> f64 {
+        match self {
+            Long::Mm(l) => l,
+            Long::Quarters(n) => n * 6.35,
+        }
+    }
+}
+
+/// What the bolts are made of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Grade {
+    Zinc,
+    A2,
+    A4,
+}
+
+impl Grade {
+    pub fn read(s: &str) -> Option<Grade> {
+        match s {
+            _ if s.contains("8.8") => Some(Grade::Zinc),
+            _ if s.contains("A2") => Some(Grade::A2),
+            _ if s.contains("A4") => Some(Grade::A4),
+            _ => None,
+        }
+    }
+
+    /// As it is ordered: bolts, the nuts that go with them, and washers.
+    fn names(self) -> [&'static str; 3] {
+        match self {
+            Grade::Zinc => ["8.8 zinc plated", "8 zinc plated", "zinc plated"],
+            Grade::A2 => ["A2-70", "A2-70", "A2"],
+            Grade::A4 => ["A4-70", "A4-70", "A4"],
+        }
+    }
+
+    fn color(self) -> V {
+        if self == Grade::Zinc { [0.62, 0.66, 0.7] } else { [0.8, 0.81, 0.82] }
+    }
+}
+
+/// The name of an article and how many it is, of a name that has that in
+/// it: as "Nuts M16, 4 pcs, A2-70".
+pub fn pieces(name: &str) -> Option<(String, usize)> {
+    let (first, rest) = name.split_once(" pcs")?;
+    let (what, n) = first.rsplit_once(", ")?;
+    Some((format!("{what}{rest}"), n.parse().ok()?))
 }
 
 /// Is this a part of a joint, that lies within the flanges?
@@ -460,23 +537,69 @@ pub fn gasket(p: &Pipe, thick: f64) -> Part {
         Standard::Asme(_) => (p.od(), f.circle - d),
         _ => (steel.map_or(p.od(), |s| s.iso.0).ceil(), f.circle - d - 2.0),
     };
-    let flange = p.glue().and_then(|g| g.flange).unwrap_or(p.label());
-    let rated = if p.glue().is_some() { "PN16" } else { p.rating() };
     let steps = block("Gasket", "right", vec![circle([0.0; 2], outer), circle([0.0; 2], inner)], 0.0, thick).into_iter().chain([color(if p.glue().is_some() { RUBBER } else { FIBRE })]).collect();
-    Part { name: format!("Gasket {flange} {rated}, {} mm", round(thick)), steps, ports: vec![], along: Along::X, length: thick, code: None }
+    Part { name: format!("Gasket {}, {} mm", flange_name(p), round(thick)), steps, ports: vec![], along: Along::X, length: thick, code: None }
+}
+
+/// How wide the washers of these bolts are, ISO 7089.
+const CHOSEN: [(f64, f64); 5] = [(10.0, 20.0), (12.0, 24.0), (16.0, 30.0), (20.0, 37.0), (24.0, 44.0)];
+
+/// The flange a pipe has, as it is called.
+fn flange_name(p: &Pipe) -> String {
+    format!("{} {}", p.glue().and_then(|g| g.flange).unwrap_or(p.label()), if p.glue().is_some() { "PN16" } else { p.rating() })
+}
+
+/// The bolts of a joint: those that go with the flange, or those chosen.
+fn chosen(p: &Pipe, j: &Joint) -> Result<(f64, String), String> {
+    let (own, name) = bolt(p);
+    let Some(d) = j.size else { return Ok((own, name.into())) };
+    let (hole, flange) = (p.flange().hole, flange_name(p));
+    let largest = CHOSEN.iter().rfind(|c| c.0 + 1.0 <= hole).map_or(d, |c| c.0);
+    if d > largest {
+        return Err(format!("M{d} bolts do not go through the holes of a {flange} flange, which are {hole} mm. M{largest} is the largest that does."));
+    }
+    if CHOSEN.iter().any(|c| c.0 == d && c.1 <= hole) {
+        return Err(format!("M{d} bolts are too thin for a {flange} flange: their washers fall into its holes, which are {hole} mm. M{largest} goes with them."));
+    }
+    Ok((d, format!("M{d}")))
 }
 
 /// The bolts, washers and nuts of two flanges, and what each is called in
 /// its tag. The face of the one under the heads is at the origin, the other
-/// is `gap` further along +X; each is as `thick` as said, or as a common one.
-pub fn bolts(p: &Pipe, thick: [Option<f64>; 2], gap: f64, apart: bool) -> Vec<(&'static str, Part)> {
-    let (f, (d, size)) = (p.flange(), bolt(p));
+/// is as far along +X as the gasket is thick; each is as `thick` as said, or
+/// as a common one.
+pub fn bolts(p: &Pipe, thick: [Option<f64>; 2], j: &Joint) -> Result<Vec<(&'static str, Part)>, String> {
+    let (f, gap, (d, size)) = (p.flange(), j.gasket, chosen(p, j)?);
     // ISO 4014, 4032 and 7089, near enough for the others.
-    let (head, washer, nut) = (d * 0.625, if d < 12.5 { 2.5 } else { 3.0 }, d * 0.9);
+    let washer = match d {
+        d if d < 11.0 => 2.0,
+        d if d < 12.5 => 2.5,
+        d if d < 22.0 => 3.0,
+        _ => 4.0,
+    };
+    let (head, nut) = (d * 0.625, d * 0.9);
     let [near, far] = thick.map(|t| t.unwrap_or(f.t));
-    let far = gap + far;
     // Two turns of the thread stand out of the nut.
-    let (long, told) = bought(near + far + 2.0 * washer + nut + d * 0.27, matches!(p.standard, Standard::Asme(_)));
+    let needed = near + gap + far + 2.0 * washer + nut + d * 0.27;
+    let inches = matches!(p.standard, Standard::Asme(_)) && j.size.is_none();
+    let (least, short) = bought(needed, inches);
+    let (long, told) = match j.long {
+        None => (least, short),
+        Some(l) => {
+            let unit = if inches { "" } else { " mm" };
+            if inches != matches!(l, Long::Quarters(_)) {
+                let other = if inches { "in inches. Choose a length in inches, or a size in millimetres, as M16, as well" } else { "in millimetres. Choose a length in millimetres" };
+                return Err(format!("{size} bolts are made {other}. Here they have to be at least {short}{unit} long."));
+            }
+            let (long, told) = bought(l.mm(), inches);
+            if long < needed - 1e-6 {
+                let gasket = if gap > 0.0 { format!(", a gasket of {} mm", round(gap)) } else { String::new() };
+                return Err(format!("{size} bolts of {told}{unit} are too short: flanges of {} and {} mm{gasket}, washers and nut need at least {short}{unit}.", round(near), round(far)));
+            }
+            (long, told)
+        }
+    };
+    let far = gap + far;
     let at = || ring([0.0; 2], f.circle / 2.0, f.holes);
     let hexes = || hexes([0.0; 2], f.circle / 2.0, f.holes, d * 1.5);
     let rings = || -> Vec<Value> { at().map(|c| circle(c, d * 1.85)).collect() };
@@ -485,28 +608,33 @@ pub fn bolts(p: &Pipe, thick: [Option<f64>; 2], gap: f64, apart: bool) -> Vec<(&
     let heads = block("Heads", "right", hexes(), under - head, head);
     let washers: Vec<Value> = block("Washers", "right", rings(), far, washer).into_iter().chain(block("Washers behind", "right", rings(), under, washer)).collect();
     let nuts = block("Nuts", "right", hexes(), far + washer, nut);
+    let of = |k: usize| j.grade.map_or(String::new(), |g| format!(", {}", g.names()[k]));
+    let (dark, light) = j.grade.map_or((DARK, STEM), |g| (g.color(), g.color()));
     let part = |name: String, steps: Vec<Value>| Part { name, steps, ports: vec![], along: Along::X, length: 0.0, code: None };
     let n = f.holes;
-    if !apart {
-        let steps = shanks.into_iter().chain(washers).chain(heads).chain(nuts).chain([color(DARK), paint("Bolts", STEM)]).collect();
-        return vec![("bolts", part(format!("Bolt set {size} x {told}, {n} pcs"), steps))];
+    if !j.apart {
+        let steps = shanks.into_iter().chain(washers).chain(heads).chain(nuts).chain([color(dark), paint("Bolts", light)]).collect();
+        return Ok(vec![("bolts", part(format!("Bolt set {size} x {told}, {n} pcs{}", of(0)), steps))]);
     }
     // (Each ring is a hole to what goes through it.)
     let holed = |s: Vec<Value>, name: &str, from: f64, to: f64| {
         let mut h = block(name, "right", at().map(|c| circle(c, d)).collect(), from, to - from);
-        h[1]["args"]["cut"] = true.into();
-        s.into_iter().chain(h).chain([color(STEM)]).collect::<Vec<_>>()
+        // (A cut goes the other way than a boss, unless it is reversed.)
+        (h[1]["args"]["cut"], h[1]["args"]["reverse"]) = (true.into(), true.into());
+        s.into_iter().chain(h).chain([color(light)]).collect::<Vec<_>>()
     };
-    vec![
-        ("bolts", part(format!("Bolts {size} x {told}, {n} pcs"), shanks.into_iter().chain(heads).chain([color(DARK)]).collect())),
-        ("nuts", part(format!("Nuts {size}, {n} pcs"), holed(nuts.into(), "Threads", far + washer, far + washer + nut))),
-        ("washers", part(format!("Washers {size}, {} pcs", 2 * n), holed(washers, "Holes", under, far + washer))),
-    ]
+    Ok(vec![
+        ("bolts", part(format!("Bolts {size} x {told}, {n} pcs{}", of(0)), shanks.into_iter().chain(heads).chain([color(dark)]).collect())),
+        ("nuts", part(format!("Nuts {size}, {n} pcs{}", of(1)), holed(nuts.into(), "Threads", far + washer, far + washer + nut))),
+        ("washers", part(format!("Washers {size}, {} pcs{}", 2 * n, of(2)), holed(washers, "Holes", under, far + washer))),
+    ])
 }
 
-/// How far the bolts of a joint stand out behind a flange that is this thick.
-pub fn stands_out(p: &Pipe, thick: f64) -> f64 {
-    thick + bolt(p).0 * 1.5 + 13.0
+/// How far the bolts of a joint stand out behind flanges that are this thick.
+pub fn stands_out(p: &Pipe, thick: f64, j: &Joint) -> f64 {
+    let own = thick + bolt(p).0 * 1.5 + 13.0;
+    // (Those that were chosen may be longer than they have to be.)
+    j.long.map_or(own, |l| own.max(l.mm() - thick - j.gasket))
 }
 
 fn raised(f: &Flange) -> f64 {

@@ -208,20 +208,34 @@ fn size_of(s: &Spot, standard: Standard) -> Option<Pipe> {
 
 /// What goes between two flanges.
 fn joint(i: &Value) -> Joint {
-    Joint { gasket: i["gasket"].as_f64().unwrap_or(0.0).clamp(0.0, 50.0), bolts: i["bolts"].as_bool().unwrap_or(true), apart: text(i, "bolt_rows").starts_with("Bolts,") }
+    Joint {
+        gasket: i["gasket"].as_f64().unwrap_or(0.0).clamp(0.0, 50.0),
+        bolts: i["bolts"].as_bool().unwrap_or(true),
+        apart: text(i, "bolt_rows").starts_with("Bolts,"),
+        // (Automatic, or of a route from before they could be chosen.)
+        size: text(i, "bolt_size").strip_prefix('M').and_then(|d| d.parse().ok()),
+        long: parts::Long::read(text(i, "bolt_length")),
+        grade: parts::Grade::read(text(i, "bolt_material")),
+    }
 }
 
 /// A joint of two flanges: its gasket and bolts, on the face at `at`, the
 /// other flange further along `u`. Of the two thicknesses the first is that
 /// of the flange whose face this is; `heads` of the bolts are on the other.
-fn join(out: &mut Vec<Placed>, tag: &str, pipe: &Pipe, j: Joint, (at, u, up): (V, V, V), thick: [Option<f64>; 2], heads: bool) {
+fn join(out: &mut Vec<Placed>, tag: &str, pipe: &Pipe, j: Joint, (at, u, up): (V, V, V), thick: [Option<f64>; 2], heads: bool) -> Result<(), String> {
     if j.gasket > 0.0 {
         out.push(Placed::new(format!("{tag}gasket"), parts::gasket(pipe, j.gasket), at, u, up));
     }
     if j.bolts {
         let (at, u, thick) = if heads { (add(at, u, j.gasket), u.map(|x| -x), [thick[1], thick[0]]) } else { (at, u, thick) };
-        out.extend(parts::bolts(pipe, thick, j.gasket, j.apart).into_iter().map(|(what, part)| Placed::new(format!("{tag}{what}"), part, at, u, up)));
+        let of = |e: String| match tag.find(|c: char| c.is_ascii_digit()) {
+            _ if ["start", "end"].contains(&tag) => format!("At the {tag}: {e}"),
+            Some(k) => format!("{} {}: {e}", if tag.starts_with("valve") { "Valve" } else { "Flanged joint" }, tag[k..].trim_end_matches(char::is_alphabetic)),
+            None => e,
+        };
+        out.extend(parts::bolts(pipe, thick, &j).map_err(of)?.into_iter().map(|(what, part)| Placed::new(format!("{tag}{what}"), part, at, u, up)));
     }
+    Ok(())
 }
 
 fn flange_kind(name: &str, flanged: bool) -> Option<Kind> {
@@ -448,7 +462,7 @@ struct Inline {
     reach: f64,
     bare: bool,
     what: String,
-    make: Box<dyn Fn(V, V) -> Vec<Placed>>,
+    make: Box<dyn Fn(V, V) -> Result<Vec<Placed>, String>>,
 }
 
 #[cfg(test)]
@@ -632,7 +646,7 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
         let spot = [first, last][e];
         if spot.port && spot.flanged && if glued.is_some() { adapter[e] } else { kinds[e].is_some() } {
             let own = size_of(spot, standard).filter(|_| reduce).unwrap_or(pipe);
-            join(&mut pieces, ["start", "end"][e], &own, joint, (at, u, side(u, 0.0)), [spot.thick, glued.map(|_| parts::glued::clamped(&own))], false);
+            join(&mut pieces, ["start", "end"][e], &own, joint, (at, u, side(u, 0.0)), [spot.thick, glued.map(|_| parts::glued::clamped(&own))], false)?;
         }
     }
     let mut odd: Vec<String> = vec![];
@@ -678,7 +692,7 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
     // Into the sockets a clamp cannot go.
     let deep = glued.map_or(0.0, |g| g.elbow90.depth());
     let mut inline: Vec<Vec<Inline>> = legs.iter().map(|_| vec![]).collect();
-    let mut put = |at: V, shift: f64, [half, reach]: [f64; 2], bare: bool, what: String, make: Box<dyn Fn(V, V) -> Vec<Placed>>| {
+    let mut put = |at: V, shift: f64, [half, reach]: [f64; 2], bare: bool, what: String, make: Box<dyn Fn(V, V) -> Result<Vec<Placed>, String>>| {
         let on = |l: &(V, V, f64)| {
             let t = dot(sub(at, l.0), l.1).clamp(0.0, l.2);
             (t, dist(add(l.0, l.1, t), at))
@@ -699,7 +713,7 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
             let ([a, b], mut v) = (parts::glued::valve_reach(&pipe)?, parts::glued::valve(&pipe)?);
             v.ports.clear();
             let half = (a + b) / 2.0;
-            let make = move |at: V, u: V| vec![Placed::new(format!("valve{}", n + 1), v.clone(), add(at, u, -half), u, side(u, angle))];
+            let make = move |at: V, u: V| Ok(vec![Placed::new(format!("valve{}", n + 1), v.clone(), add(at, u, -half), u, side(u, angle))]);
             put(at, (b - a) / 2.0, [half; 2], false, format!("Valve {}", n + 1), Box::new(make));
             continue;
         }
@@ -720,9 +734,9 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
             ];
             // The heads are on the valve, where there is less room.
             for (end, u) in [("in", back), ("out", u)] {
-                join(&mut all, &format!("valve{}{end}", n + 1), &pipe, joint, (add(at, u, half), u, up), [None; 2], false);
+                join(&mut all, &format!("valve{}{end}", n + 1), &pipe, joint, (add(at, u, half), u, up), [None; 2], false)?;
             }
-            all
+            Ok(all)
         };
         put(at, 0.0, [half + neck + joint.gasket; 2], false, format!("Valve {}", n + 1), Box::new(make));
     }
@@ -731,7 +745,7 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
         let mut t = if glued.is_some() { parts::glued::tee(&pipe)? } else { parts::tee(&pipe) };
         t.ports.retain(|p| p.name == "branch");
         let (half, angle) = (pipe.size.tee, turns[n]);
-        let make = move |at: V, u: V| vec![Placed::new(format!("tee{}", n + 1), t.clone(), add(at, u, -half), u, side(u, angle))];
+        let make = move |at: V, u: V| Ok(vec![Placed::new(format!("tee{}", n + 1), t.clone(), add(at, u, -half), u, side(u, angle))]);
         put(at, 0.0, [half; 2], false, format!("Tee {}", n + 1), Box::new(make));
     }
     // A pair of flanges, where the pipe has to come apart again.
@@ -744,15 +758,15 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
         };
         f.ports.clear();
         let (half, angle) = (f.length + joint.gasket / 2.0, i["flanged_turn"].as_f64().unwrap_or(0.0));
-        let reach = half.max(joint.gasket / 2.0 + parts::stands_out(&pipe, thick));
+        let reach = half.max(joint.gasket / 2.0 + parts::stands_out(&pipe, thick, &joint));
         let make = move |at: V, u: V| {
             let (back, up, tag) = (u.map(|x| -x), side(u, angle), format!("joint{}", n + 1));
             let mut all = vec![
                 Placed::new(format!("{tag}in"), f.clone(), add(at, u, -joint.gasket / 2.0), back, up),
                 Placed::new(format!("{tag}out"), f.clone(), add(at, u, joint.gasket / 2.0), u, up),
             ];
-            join(&mut all, &tag, &pipe, joint, (add(at, u, -joint.gasket / 2.0), u, up), [Some(thick); 2], false);
-            all
+            join(&mut all, &tag, &pipe, joint, (add(at, u, -joint.gasket / 2.0), u, up), [Some(thick); 2], false)?;
+            Ok(all)
         };
         put(at, 0.0, [half, reach], glued.is_none() && slip, format!("Flanged joint {}", n + 1), Box::new(make));
     }
@@ -897,7 +911,7 @@ pub fn route_in(i: &Value, around: &Around) -> Result<Route, String> {
         }
         taken.push(list.iter().map(|x| (x.at - x.reach, x.at + x.reach)).chain([(f64::NEG_INFINITY, lo + deep), (hi - deep, f64::INFINITY)]).chain(joints).collect());
         for x in &list {
-            pieces.extend((x.make)(add(*from, *u, x.at), *u));
+            pieces.extend((x.make)(add(*from, *u, x.at), *u)?);
         }
     }
 
@@ -1000,8 +1014,9 @@ pub fn fitting(i: &Value) -> Result<(Vec<Placed>, String), String> {
     // The other goes on where this leads, behind the gasket.
     let j = joint(i);
     let meet = |out: &mut Vec<Placed>, tag: &str, p: &mut V, deg: f64, heads: bool| {
-        join(out, tag, &pipe, j, (*p, u, side(u, deg)), [at.thick.filter(|_| at.flanged && tag.is_empty()), None], heads);
+        join(out, tag, &pipe, j, (*p, u, side(u, deg)), [at.thick.filter(|_| at.flanged && tag.is_empty()), None], heads)?;
         *p = add(*p, u, j.gasket);
+        Ok::<(), String>(())
     };
     let neck = |tag: &str, p: V, along: V, keep: &str, deg: f64| {
         let mut f = parts::flange(&pipe, Kind::WeldNeck);
@@ -1010,10 +1025,11 @@ pub fn fitting(i: &Value) -> Result<(Vec<Placed>, String), String> {
     };
     let flange_first = |out: &mut Vec<Placed>, p: &mut V| {
         if at.flanged {
-            meet(out, "", p, 0.0, false);
+            meet(out, "", p, 0.0, false)?;
             out.push(neck("flange", *p, u, "", 0.0));
             *p = add(*p, u, pipe.flange().neck);
         }
+        Ok::<(), String>(())
     };
     let main = |part: Part, p: V, u: V| Placed::new("body", part, p, u, side(u, turn));
     match kind {
@@ -1029,7 +1045,7 @@ pub fn fitting(i: &Value) -> Result<(Vec<Placed>, String), String> {
                     p = add(p, u, pipe.flange().neck);
                 }
                 if at.port {
-                    meet(&mut out, "", &mut p, turn, false);
+                    meet(&mut out, "", &mut p, turn, false)?;
                 }
                 out.push(main(f, p, u));
             } else {
@@ -1048,23 +1064,23 @@ pub fn fitting(i: &Value) -> Result<(Vec<Placed>, String), String> {
             let companion = i["companion"].as_bool().unwrap_or(true);
             v.ports.retain(|q| if q.name == "in" { !at.port } else { !companion });
             if at.port {
-                meet(&mut out, "", &mut p, turn, true);
+                meet(&mut out, "", &mut p, turn, true)?;
             }
             out.push(main(v, p, u));
             if companion {
                 p = add(p, u, l);
-                meet(&mut out, "companion", &mut p, turn, false);
+                meet(&mut out, "companion", &mut p, turn, false)?;
                 out.push(neck("companion", p, u, "pipe", turn));
             }
         }
         "Tee" => {
-            flange_first(&mut out, &mut p);
+            flange_first(&mut out, &mut p)?;
             let mut t = parts::tee(&pipe);
             t.ports.retain(|q| q.name != "in" || !at.port);
             out.push(main(t, p, u));
         }
         "Reducer" => {
-            flange_first(&mut out, &mut p);
+            flange_first(&mut out, &mut p)?;
             let list = || SIZES.iter().map(|s| Pipe { size: s, standard });
             let place = list().position(|q| q.size.dn == pipe.size.dn).unwrap_or(0);
             let other = sized(text(i, "second"), standard).filter(|q| q.size.dn != pipe.size.dn).or_else(|| list().nth(if place > 0 { place - 1 } else { 1 })).ok_or("Choose the second size.")?;
@@ -1080,13 +1096,13 @@ pub fn fitting(i: &Value) -> Result<(Vec<Placed>, String), String> {
             }
         }
         k if k.starts_with("Elbow") => {
-            flange_first(&mut out, &mut p);
+            flange_first(&mut out, &mut p)?;
             let mut e = parts::elbow(&pipe, pipe.size.long, if k.contains("45") { 45.0 } else { 90.0 });
             e.ports.retain(|q| q.name != "in" || !at.port);
             out.push(main(e, p, u));
         }
         "Cap" => {
-            flange_first(&mut out, &mut p);
+            flange_first(&mut out, &mut p)?;
             let mut c = parts::cap(&pipe);
             c.ports.retain(|_| !at.port);
             out.push(main(c, p, u));
@@ -1150,17 +1166,20 @@ fn made(request: &Value) -> Vec<Made> {
     let mut out = vec![];
     for f in request["features"].as_array().into_iter().flatten().filter(|f| f["suppressed"] != true) {
         let name = f["name"].as_str().unwrap_or_default().to_string();
+        // Bolts are bought with their nuts and washers one by one, also where
+        // a set of them is one component.
+        let mut inputs = f["inputs"].clone();
+        inputs["bolt_rows"] = "Bolts, nuts and washers".into();
         let (pieces, error) = match f["command"].as_str() {
-            Some("route") => route_in(&free::take(request, &f["inputs"], f["id"].as_u64(), &f["data"], "points", &Around::default()).inputs, &Around { kept: f["data"].clone(), as_made: true, ..Default::default() }).map_or_else(|e| (vec![], Some(e)), |r| (r.pieces, None)),
-            Some("fitting") => fitting(&free::take(request, &f["inputs"], f["id"].as_u64(), &f["data"], "at", &Around::default()).inputs).map_or_else(|e| (vec![], Some(e)), |r| (r.0, None)),
+            Some("route") => route_in(&free::take(request, &inputs, f["id"].as_u64(), &f["data"], "points", &Around::default()).inputs, &Around { kept: f["data"].clone(), as_made: true, ..Default::default() }).map_or_else(|e| (vec![], Some(e)), |r| (r.pieces, None)),
+            Some("fitting") => fitting(&free::take(request, &inputs, f["id"].as_u64(), &f["data"], "at", &Around::default()).inputs).map_or_else(|e| (vec![], Some(e)), |r| (r.0, None)),
             _ => continue,
         };
         let one = |p: &Placed| (words::name(article(&p.part.name), text(request, "language")), p.part.code.unwrap_or_default());
         let pipes = pieces.iter().filter_map(|p| Some((one(p), p.cut?.0, p.cut?.1))).collect();
         let others = pieces.iter().filter(|p| p.cut.is_none()).flat_map(|p| {
-            // Bolts that are not a set are counted one by one.
-            let (name, n) = p.part.name.strip_suffix(" pcs").filter(|_| !p.part.name.starts_with("Bolt set")).and_then(|n| n.rsplit_once(", ")).and_then(|(a, n)| Some((a, n.parse().ok()?))).unwrap_or((&p.part.name, 1));
-            std::iter::repeat_n((words::name(name, text(request, "language")), p.part.code.unwrap_or_default()), n)
+            let (name, n) = parts::pieces(&p.part.name).unwrap_or((p.part.name.clone(), 1));
+            std::iter::repeat_n((words::name(&name, text(request, "language")), p.part.code.unwrap_or_default()), n)
         }).collect();
         out.push(Made { name, pipes, others, error });
     }
